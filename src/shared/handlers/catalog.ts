@@ -128,7 +128,8 @@ export function formatHandlerConfigIssues(issues: z.core.$ZodIssue[]): {
 }
 
 export type HandlerContextValidationResult =
-  | { success: true }
+  /** `data` is the parsed override (unknown keys stripped); absent when nothing was parsed */
+  | { success: true; data?: Record<string, unknown> }
   | { success: false; issues: z.core.$ZodIssue[] };
 
 export function validateHandlerContext(
@@ -144,7 +145,7 @@ export function validateHandlerContext(
   }
   const result = contextSchema.safeParse(contextOverride);
   if (result.success) {
-    return { success: true };
+    return { success: true, data: result.data as Record<string, unknown> };
   }
   return { success: false, issues: result.error.issues };
 }

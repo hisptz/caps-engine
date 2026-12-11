@@ -373,6 +373,112 @@ describe("PipelineCoordinator — queued steps (known handler)", () => {
     );
   });
 
+  it("handleStepResult reads the outcome from the attempt, not from the message", async () => {
+    const { coordinator } = buildCoordinator();
+
+    const pipeline = await seedPipeline(prisma);
+    const step = await seedStep(prisma, pipeline.id, {
+      handlerKey: Handlers.CLIMATE_OPENEO_CREATE,
+    });
+    const execution = await seedExecution(prisma, pipeline.id, {
+      status: PipelineExecutionStatus.AWAITING_STEP,
+    });
+    const stepExec = await prisma.stepExecution.create({
+      data: {
+        executionId: execution.id,
+        stepId: step.id,
+        attemptNumber: 1,
+        status: StepExecutionStatus.FAILED,
+        errorMessage: "real failure",
+        errorDetails: { retryable: false },
+        startedAt: new Date(),
+        finishedAt: new Date(),
+      },
+    });
+
+    // A forged message claims success with an output of its own
+    await coordinator.handleStepResult({
+      executionId: execution.id,
+      stepExecutionId: stepExec.id,
+      succeeded: true,
+      output: { filename: "../../etc/passwd" },
+    });
+
+    const exec = await getExecution(execution.id);
+    expect(exec.status).toBe(PipelineExecutionStatus.FAILED);
+    expect(exec.currentStepIndex).toBe(0);
+    expect(JSON.stringify(exec.context)).not.toContain("passwd");
+  });
+
+  it("handleStepResult ignores a result whose attempt belongs to another execution", async () => {
+    const { coordinator } = buildCoordinator();
+
+    const pipeline = await seedPipeline(prisma);
+    const step = await seedStep(prisma, pipeline.id, {
+      handlerKey: Handlers.CLIMATE_OPENEO_CREATE,
+    });
+    const other = await seedExecution(prisma, pipeline.id, {
+      status: PipelineExecutionStatus.AWAITING_STEP,
+    });
+    const target = await seedExecution(prisma, pipeline.id, {
+      status: PipelineExecutionStatus.AWAITING_STEP,
+    });
+    const otherAttempt = await prisma.stepExecution.create({
+      data: {
+        executionId: other.id,
+        stepId: step.id,
+        attemptNumber: 1,
+        status: StepExecutionStatus.SUCCEEDED,
+        output: { from: "other" },
+        startedAt: new Date(),
+        finishedAt: new Date(),
+      },
+    });
+
+    await coordinator.handleStepResult({
+      executionId: target.id,
+      stepExecutionId: otherAttempt.id,
+      succeeded: true,
+    });
+
+    const exec = await getExecution(target.id);
+    expect(exec.currentStepIndex).toBe(0);
+    expect(exec.status).toBe(PipelineExecutionStatus.AWAITING_STEP);
+    // The other execution's attempt is still unprocessed for its own result
+    const attempt = await prisma.stepExecution.findUniqueOrThrow({
+      where: { id: otherAttempt.id },
+    });
+    expect(attempt.resultProcessedAt).toBeNull();
+  });
+
+  it("handleStepResult never revives a FAILED execution", async () => {
+    const { coordinator } = buildCoordinator();
+
+    const pipeline = await seedPipeline(prisma);
+    const step = await seedStep(prisma, pipeline.id, {
+      handlerKey: Handlers.CLIMATE_OPENEO_CREATE,
+    });
+    const execution = await seedExecution(prisma, pipeline.id, {
+      status: PipelineExecutionStatus.FAILED,
+    });
+    const stepExec = await prisma.stepExecution.create({
+      data: {
+        executionId: execution.id,
+        stepId: step.id,
+        attemptNumber: 1,
+        status: StepExecutionStatus.SUCCEEDED,
+        startedAt: new Date(),
+        finishedAt: new Date(),
+      },
+    });
+
+    await coordinator.handleStepResult({ executionId: execution.id, stepExecutionId: stepExec.id });
+
+    const exec = await getExecution(execution.id);
+    expect(exec.status).toBe(PipelineExecutionStatus.FAILED);
+    expect(exec.currentStepIndex).toBe(0);
+  });
+
   it("handleStepResult failure with retries remaining: re-dispatches to step queue", async () => {
     const { coordinator } = buildCoordinator();
 
@@ -451,6 +557,8 @@ describe("PipelineCoordinator — queued steps (known handler)", () => {
         startedAt: new Date(),
         finishedAt: new Date(),
         errorMessage: "CHAP prediction job job-1 FAILURE: model crashed",
+        // What the step worker stores for a StepPermanentError; the coordinator reads it here
+        errorDetails: { retryable: false },
       },
     });
 

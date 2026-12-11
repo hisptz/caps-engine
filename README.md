@@ -184,22 +184,25 @@ Names below come from `.env.example`, `docker-compose.yml`, and `src/shared/sche
 
 ### Standard variables
 
-| Variable                                               | Description                           | Default / notes                                              |
-| ------------------------------------------------------ | ------------------------------------- | ------------------------------------------------------------ |
-| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB`  | Compose Postgres image bootstrap      | `.env.example`: `caps` / `caps` / `caps`                     |
-| `DATABASE_URL`                                         | Prisma/app Postgres URL               | `.env.example`: `postgresql://caps:caps@localhost/caps`      |
-| `RABBITMQ_USER` / `RABBITMQ_PASSWORD`                  | Compose RabbitMQ user                 | `.env.example`: `caps` / `caps`                              |
-| `RABBITMQ_URL`                                         | AMQP URL                              | `.env.example`: `amqp://caps:caps@localhost:5672`            |
-| `PORT`                                                 | API listen port inside the process    | `4000` (`env.ts`)                                            |
-| `API_PORT`                                             | Host port mapped to the API container | `4000`                                                       |
-| `DHIS2_BASE_URL` / `DHIS2_USERNAME` / `DHIS2_PASSWORD` | DHIS2 connection                      | `.env.example` uses demo `admin` / `district`                |
-| `CHAP_BASE_URL`                                        | CHAP HTTP API                         | **Required** in `env.ts`                                     |
-| `CHAP_API_TOKEN`                                       | Optional CHAP token                   | Empty in `.env.example`                                      |
-| `CLIMATE_API_BASE_URL`                                 | Climate HTTP API                      | `.env.example`: `http://localhost:8001`                      |
-| `OUTPUTS_DIR`                                          | Worker output dir                     | `./outputs`; Compose workers use `/tmp/caps-outputs`         |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`                          | OTLP exporter                         | Empty in `.env.example`                                      |
-| `NODE_ENV`                                             | Runtime label                         | `.env.example`: `production` (not in `env.ts`)               |
-| `DATABASE_URL_TEST`                                    | Used by `make test`                   | `.env.example`: `postgresql://caps:caps@localhost/caps_test` |
+| Variable                                               | Description                                      | Default / notes                                                     |
+| ------------------------------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------- |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB`  | Compose Postgres image bootstrap                 | `.env.example`: `caps` / `caps` / `caps`                            |
+| `DATABASE_URL`                                         | Prisma/app Postgres URL                          | `.env.example`: `postgresql://caps:caps@localhost/caps`             |
+| `RABBITMQ_USER` / `RABBITMQ_PASSWORD`                  | Compose RabbitMQ user                            | `.env.example`: `caps` / `caps`                                     |
+| `RABBITMQ_URL`                                         | AMQP URL                                         | `.env.example`: `amqp://caps:caps@localhost:5672`                   |
+| `PORT`                                                 | API listen port inside the process               | `4000` (`env.ts`)                                                   |
+| `API_PORT`                                             | Host port mapped to the API container            | `4000`                                                              |
+| `CAPS_API_TOKEN`                                       | Token every API call carries (Bearer / ApiToken) | Unset = API open to its network (warned); min. 32 chars             |
+| `GEOSERVICE_API_TOKEN`                                 | Token CAPS sends to Open Geo Service             | Its `caps` token (operator tier); unset = none sent                 |
+| `API_BIND`                                             | Compose host address for the API port            | `0.0.0.0`; use `127.0.0.1` when DHIS2 is on the same host           |
+| `DHIS2_BASE_URL` / `DHIS2_USERNAME` / `DHIS2_PASSWORD` | DHIS2 connection                                 | `.env.example` uses demo `admin` / `district`                       |
+| `CHAP_BASE_URL`                                        | CHAP HTTP API                                    | **Required** in `env.ts`                                            |
+| `CHAP_API_TOKEN`                                       | Optional CHAP token                              | Empty in `.env.example`                                             |
+| `GEOSERVICE_API_BASE_URL`                              | Open Geo Service HTTP API                        | `http://localhost:8001`; old name `CLIMATE_API_BASE_URL` still read |
+| `OUTPUTS_DIR`                                          | Worker output dir                                | `./outputs`; Compose workers use `/tmp/caps-outputs`                |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`                          | OTLP exporter                                    | Empty in `.env.example`                                             |
+| `NODE_ENV`                                             | Runtime label                                    | `.env.example`: `production` (not in `env.ts`)                      |
+| `DATABASE_URL_TEST`                                    | Used by `make test`                              | `.env.example`: `postgresql://caps:caps@localhost/caps_test`        |
 
 ### CHAP integration variables
 

@@ -4,11 +4,17 @@ import { setupTelemetry } from "@/shared/telemetry/index.ts";
 import {
   PIPELINE_QUEUE,
   PipelineCoordinator,
-  type PipelineJobMessage,
   STEP_RESULTS_QUEUE,
   type StepJobMessage,
   type StepResultMessage,
 } from "@/services/worker/services/runners/pipeline.ts";
+import {
+  connectorQueueMessageSchema,
+  parseMessage,
+  pipelineJobMessageSchema,
+  stepJobMessageSchema,
+  stepResultMessageSchema,
+} from "@/shared/pipeline/messages.ts";
 import { createDbClient } from "@/shared/clients/db.ts";
 import { StepRunner } from "@/services/worker/services/runners/step.ts";
 import { StepWorker } from "@/services/worker/services/workers/step.ts";
@@ -20,9 +26,7 @@ import { loadHandlers } from "@/services/worker/utils/loadHandlers.ts";
 import { OutboxPublisher } from "@/services/worker/services/outbox/publisher.ts";
 import { ConnectorEvaluator } from "@/services/worker/services/runners/connector.ts";
 import { MergeEvaluator } from "@/services/worker/services/runners/merge.ts";
-import type { MergeJobMessage } from "@/shared/pipeline/merges.ts";
 import { QUEUES } from "@/services/worker/constants/monitor.ts";
-import type { ConnectorJobMessage } from "@/shared/pipeline/finishExecution.ts";
 import { startHealthBeat } from "@/services/worker/utils/health.ts";
 
 // Matches the RabbitMQ server default; a shorter interval makes long steps trip
@@ -103,7 +107,7 @@ async function startWorker() {
         if (!msg) return;
         let executionId: string | undefined;
         try {
-          ({ executionId } = JSON.parse(msg.content.toString()) as PipelineJobMessage);
+          ({ executionId } = parseMessage(PIPELINE_QUEUE, pipelineJobMessageSchema, msg.content));
           logger.info(`[worker] [coordinator] Message received executionId=${executionId}`);
           await coordinator.handle(executionId);
           logger.info(`[worker] [coordinator] Ack executionId=${executionId}`);
@@ -124,9 +128,9 @@ async function startWorker() {
       // eslint-disable-next-line @typescript-eslint/no-misused-promises
       await channel.consume(STEP_RESULTS_QUEUE, async (msg) => {
         if (!msg) return;
-        let parsedResult: StepResultMessage | undefined;
+        let parsedResult: Pick<StepResultMessage, "executionId" | "stepExecutionId"> | undefined;
         try {
-          parsedResult = JSON.parse(msg.content.toString()) as StepResultMessage;
+          parsedResult = parseMessage(STEP_RESULTS_QUEUE, stepResultMessageSchema, msg.content);
           logger.info(
             `[worker] [step-results] Message received executionId=${parsedResult.executionId} stepExecutionId=${parsedResult.stepExecutionId}`
           );
@@ -151,11 +155,13 @@ async function startWorker() {
         if (!msg) return;
         let connectorRunId: string | undefined;
         try {
-          const body = JSON.parse(msg.content.toString()) as Partial<
-            ConnectorJobMessage & MergeJobMessage
-          >;
+          const body = parseMessage(
+            QUEUES.PIPELINE_CONNECTORS,
+            connectorQueueMessageSchema,
+            msg.content
+          );
           // Merge decisions share this queue; their messages carry a merge run id instead
-          if (body.mergeRunId) {
+          if ("mergeRunId" in body) {
             logger.info(
               `[worker] [connectors] Merge message received mergeRunId=${body.mergeRunId}`
             );
@@ -164,7 +170,6 @@ async function startWorker() {
             return;
           }
           connectorRunId = body.connectorRunId;
-          if (!connectorRunId) throw new Error("Message has no connectorRunId or mergeRunId");
           logger.info(`[worker] [connectors] Message received connectorRunId=${connectorRunId}`);
           await connectorEvaluator.handle(connectorRunId);
           logger.info(`[worker] [connectors] Ack connectorRunId=${connectorRunId}`);
@@ -190,7 +195,7 @@ async function startWorker() {
           if (!msg) return;
           let job: StepJobMessage | undefined;
           try {
-            job = JSON.parse(msg.content.toString()) as StepJobMessage;
+            job = parseMessage(queueName, stepJobMessageSchema, msg.content) as StepJobMessage;
             logger.info(
               `[worker] [${queueName}] Message received executionId=${job.executionId} stepExecutionId=${job.stepExecutionId}`
             );

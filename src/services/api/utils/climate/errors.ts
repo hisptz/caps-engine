@@ -6,7 +6,7 @@ export function climateApiUnavailableError(): ApiError {
   return apiError(
     502,
     ApiErrorCode.CLIMATE_API_UNAVAILABLE,
-    "The climate API service is not reachable. Check CLIMATE_API_BASE_URL."
+    "The climate API service is not reachable. Check GEOSERVICE_API_BASE_URL."
   );
 }
 

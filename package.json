@@ -70,7 +70,6 @@
   "dependencies": {
     "@dhis2/data-engine": "^3.17.0-beta.1",
     "@dhis2/multi-calendar-dates": "^2.1.2",
-    "@elysiajs/cors": "^1.4.2",
     "@elysiajs/openapi": "^1.4.15",
     "@hisptz/dhis2-utils": "^2.0.19",
     "@opentelemetry/api": "^1.9.1",

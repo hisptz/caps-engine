@@ -1,14 +1,13 @@
 import { Elysia } from "elysia";
-import { cors } from "@elysiajs/cors";
 import { openapi } from "@elysiajs/openapi";
 import { z } from "zod";
 import { version } from "../../../package.json";
 import { env, printBanner, serviceLogger } from "@/shared/utils";
 import { ServiceType } from "@/shared/constants/service.ts";
 import { initializeApiDb } from "@/services/api/utils/db.ts";
-import { initializeApiAmqp } from "@/services/api/utils/amqp.ts";
 import { requestLogger } from "@/services/api/plugins/logger.ts";
 import { rateLimiter } from "@/services/api/plugins/rate-limiter.ts";
+import { apiTokenAuth } from "@/services/api/plugins/auth.ts";
 import { errorHandler } from "@/shared/api/errors.ts";
 import { pipelinesModule } from "@/services/api/modules/pipelines/index.ts";
 import { schedulesModule } from "@/services/api/modules/schedules/index.ts";
@@ -27,15 +26,15 @@ import { instancesModule } from "@/services/api/modules/instances/index.ts";
 initializeApiDb();
 serviceLogger.info(ServiceType.API, `Initializing API server`);
 
-try {
-  await initializeApiAmqp();
-} catch (err) {
-  serviceLogger.error(ServiceType.API, `AMQP init failed: ${String(err)}`);
-  process.exit(1);
+if (!env.CAPS_API_TOKEN) {
+  serviceLogger.warn(
+    ServiceType.API,
+    "CAPS_API_TOKEN is not set: the API accepts every request that reaches its port. Set it, and add it to the DHIS2 caps route's auth (api-token)."
+  );
 }
 
 const app = new Elysia()
-  .use(cors({ origin: true }))
+  .use(env.CAPS_API_TOKEN ? apiTokenAuth(env.CAPS_API_TOKEN) : new Elysia({ name: "no-auth" }))
   .use(
     openapi({
       documentation: {

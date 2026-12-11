@@ -323,17 +323,19 @@ export class PipelineCoordinator {
   }
 
   // Called by the step-results consumer when a queued step finishes
-  async handleStepResult(msg: StepResultMessage): Promise<void> {
+  async handleStepResult(
+    msg: Pick<StepResultMessage, "executionId" | "stepExecutionId"> & Partial<StepResultMessage>
+  ): Promise<void> {
     const { prisma } = this.deps;
-    const { executionId, stepExecutionId, succeeded, output, errorMessage, retryable } = msg;
+    const { executionId, stepExecutionId } = msg;
     logger.info(
-      `[coordinator] Step result received executionId=${executionId} stepExecutionId=${stepExecutionId} succeeded=${succeeded}`
+      `[coordinator] Step result received executionId=${executionId} stepExecutionId=${stepExecutionId}`
     );
 
-    // Once-only processing: claim this attempt's result
     const claimed = await prisma.stepExecution.updateMany({
       where: {
         id: stepExecutionId,
+        executionId,
         resultProcessedAt: null,
         status: {
           in: [
@@ -356,6 +358,12 @@ export class PipelineCoordinator {
     const stepExecution = await prisma.stepExecution.findUniqueOrThrow({
       where: { id: stepExecutionId },
     });
+    const succeeded =
+      stepExecution.status === StepExecutionStatus.SUCCEEDED ||
+      stepExecution.status === StepExecutionStatus.SKIPPED;
+    const output = stepExecution.output ?? undefined;
+    const errorMessage = stepExecution.errorMessage ?? undefined;
+    const retryable = (stepExecution.errorDetails as { retryable?: unknown } | null)?.retryable;
 
     const execution = await prisma.pipelineExecution.findUniqueOrThrow({
       where: { id: executionId },
@@ -363,6 +371,16 @@ export class PipelineCoordinator {
         pipeline: { include: { steps: { orderBy: { stepOrder: "asc" } } } },
       },
     });
+
+    if (
+      execution.status !== PipelineExecutionStatus.AWAITING_STEP &&
+      execution.status !== PipelineExecutionStatus.RUNNING
+    ) {
+      logger.info(
+        `[coordinator] Ignoring step result for execution in status=${execution.status} executionId=${executionId} stepExecutionId=${stepExecutionId}`
+      );
+      return;
+    }
 
     const step = execution.pipeline.steps[execution.currentStepIndex];
     if (!step || step.id !== stepExecution.stepId) {
@@ -373,12 +391,6 @@ export class PipelineCoordinator {
     }
 
     const context = execution.context as Record<string, unknown>;
-
-    // Ignore results for cancelled executions — do not advance or retry
-    if (execution.status === PipelineExecutionStatus.CANCELLED) {
-      logger.info(`[coordinator] Execution cancelled, ignoring step result: ${executionId}`);
-      return;
-    }
 
     if (!succeeded) {
       const attempts = await prisma.stepExecution.count({

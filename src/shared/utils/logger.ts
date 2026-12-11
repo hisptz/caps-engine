@@ -1,8 +1,12 @@
 import * as winston from "winston";
 import type { ServiceType } from "@/shared/constants/service.ts";
 import { getServiceName } from "@/shared/utils/service.ts";
+import { redactLogInfo } from "@/shared/utils/redact.ts";
+
+const redact = winston.format((info) => redactLogInfo(info));
 
 export const logger = winston.createLogger({
+  format: redact(),
   transports: [
     new winston.transports.File({
       filename: "logs/error.log",

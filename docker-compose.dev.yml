@@ -5,7 +5,7 @@ services:
     volumes:
       - ./.climate-data:/app/data
     ports:
-      - "8001:8000"
+      - "127.0.0.1:8001:8000"
   db:
     image: postgres:17-alpine
     environment:
@@ -20,7 +20,7 @@ services:
       timeout: 10s
       retries: 10
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
   # ─── RabbitMQ ─────────────────────────────────────────────────────────────
   rabbitmq:
     image: rabbitmq:4-management-alpine
@@ -28,8 +28,8 @@ services:
       RABBITMQ_DEFAULT_USER: caps
       RABBITMQ_DEFAULT_PASS: caps
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
