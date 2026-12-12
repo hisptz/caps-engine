@@ -1,3 +1,9 @@
+# [3.5.0](https://github.com/hisptz/caps-engine/compare/v3.4.2...v3.5.0) (2026-12-12)
+
+### Features
+
+- harden API and enhance environment configuration ([#24](https://github.com/hisptz/caps-engine/issues/24)) ([2a09338](https://github.com/hisptz/caps-engine/commit/2a09338d4017f2a33b0a194c5db4563131d97589))
+
 ## [3.4.2](https://github.com/hisptz/caps-engine/compare/v3.4.1...v3.4.2) (2026-11-25)
 
 ### Bug Fixes
