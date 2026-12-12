@@ -372,6 +372,13 @@ describe("checkClimateDatasets", () => {
       },
     ]);
   });
+
+  it("accepts dekads for weekly and monthly workflows", () => {
+    const climate = [{ datasetId: "ndvi", dataElement: RAIN }];
+    const datasets = [{ id: "ndvi", periodType: "dekadal" }];
+    expect(checkClimateDatasets(params({ climate }), datasets)).toEqual([]);
+    expect(checkClimateDatasets(params({ climate, periodType: "MONTHLY" }), datasets)).toEqual([]);
+  });
 });
 
 describe("checkDataElementPeriods", () => {

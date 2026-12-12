@@ -100,3 +100,84 @@ describe("buildOpenEoJobBody", () => {
     });
   });
 });
+
+describe("buildOpenEoJobBody time aggregation", () => {
+  const adHoc: ClimateOpenEoConfig = {
+    ...config,
+    datasetId: "clms_ndvi_v3_dekadal",
+    exportId: undefined,
+    variable: { dataElement: "QRvJclmKq2g" },
+    aggregation: { method: "mean" },
+  };
+
+  it("rolls dekads up to months between loading and the org-unit aggregation", () => {
+    const body = buildOpenEoJobBody({
+      config: { ...adHoc, period: { periodType: "monthly", id: "202601", endId: "202603" } },
+      geometries,
+      temporal: { kind: "dekads", period: "month" },
+      timeReducer: "mean",
+    });
+
+    const graph = body.process.process_graph as Record<
+      string,
+      { arguments: Record<string, unknown> }
+    >;
+    expect(graph.load!.arguments.temporal_extent).toEqual(["2026-01-01", "2026-03-31"]);
+    expect(graph.temporal).toEqual({
+      process_id: "aggregate_dekads",
+      arguments: { data: { from_node: "load" }, period: "month", method: "mean" },
+    });
+    expect(graph.trim).toBeUndefined();
+    expect(graph.zonal!.arguments.data).toEqual({ from_node: "temporal" });
+    expect((graph.save!.arguments.options as Record<string, unknown>).period_type).toBe("month");
+  });
+
+  it("loads whole dekads for weeks and trims the result back to the weeks asked for", () => {
+    const body = buildOpenEoJobBody({
+      config: { ...adHoc, period: { periodType: "weekly", id: "2026W2" } },
+      geometries,
+      temporal: { kind: "dekads", period: "week" },
+      timeReducer: "sum",
+    });
+
+    const graph = body.process.process_graph as Record<
+      string,
+      { arguments: Record<string, unknown> }
+    >;
+    expect(graph.load!.arguments.temporal_extent).toEqual(["2026-01-01", "2026-01-20"]);
+    expect(graph.temporal!.arguments).toMatchObject({ period: "week", method: "sum" });
+    expect(graph.trim).toEqual({
+      process_id: "filter_temporal",
+      arguments: { data: { from_node: "temporal" }, extent: ["2026-01-05", "2026-01-12"] },
+    });
+    expect(graph.zonal!.arguments.data).toEqual({ from_node: "trim" });
+  });
+
+  it("rolls days up with the dataset's reducer", () => {
+    const body = buildOpenEoJobBody({
+      config: { ...adHoc, datasetId: "chirps3_precipitation_daily" },
+      geometries,
+      temporal: { kind: "period", period: "month" },
+      timeReducer: "sum",
+    });
+
+    const graph = body.process.process_graph as Record<
+      string,
+      { arguments: Record<string, unknown> }
+    >;
+    expect(graph.temporal!.arguments).toEqual({
+      data: { from_node: "load" },
+      period: "month",
+      reducer: {
+        process_graph: {
+          reduce: {
+            process_id: "sum",
+            arguments: { data: { from_parameter: "data" } },
+            result: true,
+          },
+        },
+      },
+    });
+    expect(graph.zonal!.arguments.data).toEqual({ from_node: "temporal" });
+  });
+});
