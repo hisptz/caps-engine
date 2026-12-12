@@ -181,3 +181,16 @@ function inferPeriodType(subPeriod: string): ThresholdPeriodType {
   if (/^S\d$/.test(suffix)) return "SixMonthly";
   return "Monthly";
 }
+
+/** Furthest back a relative year may point. */
+export const MIN_YEAR_OFFSET = -5;
+/** Furthest ahead a relative year may point: next year. */
+export const MAX_YEAR_OFFSET = 1;
+
+/**
+ * The calendar year `yearOffset` years from the one `now` falls in (UTC):
+ * 0 = this year, -1 = last year, 1 = next year.
+ */
+export function resolveRelativeYear(yearOffset: number, now: Date = new Date()): number {
+  return now.getUTCFullYear() + yearOffset;
+}
