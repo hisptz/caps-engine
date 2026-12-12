@@ -294,6 +294,7 @@ const PERIOD_LENGTH: Record<string, number> = { daily: 1, weekly: 7, monthly: 30
 /**
  * Each climate variable needs a dataset geoservice has, with values at least as often as the
  * workflow's periods: daily data adds up to weeks, monthly data cannot be split into weeks.
+ * Dekads give both: the climate step rolls them up to months or weeks by day overlap.
  */
 export function checkClimateDatasets(
   params: ClimatePredictionParams,
@@ -311,6 +312,9 @@ export function checkClimateDatasets(
           message: `Open Geo Service has no dataset "${variable.datasetId}"; ingest it on the Climate data page first`,
         },
       ];
+    }
+    if (dataset.periodType === "dekadal") {
+      return [];
     }
     const length = dataset.periodType ? PERIOD_LENGTH[dataset.periodType] : undefined;
     if (length === undefined) {
