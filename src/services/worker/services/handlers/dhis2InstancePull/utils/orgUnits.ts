@@ -103,7 +103,8 @@ export async function matchOrgUnits(
     }
   } else {
     onSource = await findOrgUnits(source, "id", stagingIds, batchSize);
-    for (const { id } of onSource) stagingBySource.set(id, id);
+    const requested = new Set(stagingIds);
+    for (const { id } of onSource) if (requested.has(id)) stagingBySource.set(id, id);
   }
   const matched = new Set(stagingBySource.values());
   return {

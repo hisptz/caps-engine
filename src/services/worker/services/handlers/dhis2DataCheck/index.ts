@@ -2,7 +2,7 @@ import { chunk } from "lodash-es";
 import type { StepHandler } from "@/services/worker/types/service.ts";
 import { dhis2RestClient } from "@/shared/clients/dhis.ts";
 import { resolveOrgUnitsWithTask } from "@/services/worker/utils/orgUnitSelection.ts";
-import { resolvePullPeriods } from "@/services/worker/services/handlers/dhis2InstancePull/utils/periods.ts";
+import { resolveDataCheckPeriods } from "@/services/worker/services/handlers/dhis2DataCheck/utils/periods.ts";
 import { dhis2DataCheckConfigSchema } from "@/services/worker/services/handlers/dhis2DataCheck/schemas/config.ts";
 
 export type Dhis2DataCheckOutput = {
@@ -53,7 +53,7 @@ export const dhis2DataCheck: StepHandler = {
     const config = parsed.data;
 
     const orgUnits = await resolveOrgUnitsWithTask(ctx, config.orgUnit);
-    const periods = resolvePullPeriods(config.period);
+    const periods = resolveDataCheckPeriods(config.period);
     const wanted = {
       dataElements: new Set(config.dataElements),
       orgUnits: new Set(orgUnits),

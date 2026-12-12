@@ -26,8 +26,8 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
@@ -55,7 +55,7 @@ services:
     image: ghcr.io/hisptz/ocs:latest
     platform: linux/amd64
     ports:
-      - "8001:8000"
+      - "127.0.0.1:8001:8000"
     environment:
       DHIS2_BASE_URL: ${DHIS2_BASE_URL}
       DHIS2_USERNAME: ${DHIS2_USERNAME}
@@ -82,7 +82,8 @@ services:
       DHIS2_PASSWORD: ${DHIS2_PASSWORD}
       CHAP_BASE_URL: ${CHAP_BASE_URL}
       CHAP_API_TOKEN: ${CHAP_API_TOKEN:-}
-      CLIMATE_API_BASE_URL: ${CLIMATE_API_BASE_URL}
+      GEOSERVICE_API_BASE_URL: ${GEOSERVICE_API_BASE_URL:-${CLIMATE_API_BASE_URL:-}}
+      GEOSERVICE_API_TOKEN: ${GEOSERVICE_API_TOKEN:-}
       GEOSERVICE_DHIS2_CONNECTIONS: ${GEOSERVICE_DHIS2_CONNECTIONS:-}
       # Plugins under src/plugins to switch on (keys, comma-separated, or *); same on every service
       CAPS_PLUGINS: ${CAPS_PLUGINS:-}
@@ -111,7 +112,8 @@ services:
       DHIS2_PASSWORD: ${DHIS2_PASSWORD}
       CHAP_BASE_URL: ${CHAP_BASE_URL}
       CHAP_API_TOKEN: ${CHAP_API_TOKEN:-}
-      CLIMATE_API_BASE_URL: ${CLIMATE_API_BASE_URL}
+      GEOSERVICE_API_BASE_URL: ${GEOSERVICE_API_BASE_URL:-${CLIMATE_API_BASE_URL:-}}
+      GEOSERVICE_API_TOKEN: ${GEOSERVICE_API_TOKEN:-}
       GEOSERVICE_DHIS2_CONNECTIONS: ${GEOSERVICE_DHIS2_CONNECTIONS:-}
       CAPS_PLUGINS: ${CAPS_PLUGINS:-}
     depends_on:
@@ -133,11 +135,13 @@ services:
       DHIS2_PASSWORD: ${DHIS2_PASSWORD}
       CHAP_BASE_URL: ${CHAP_BASE_URL}
       CHAP_API_TOKEN: ${CHAP_API_TOKEN:-}
-      CLIMATE_API_BASE_URL: ${CLIMATE_API_BASE_URL}
+      GEOSERVICE_API_BASE_URL: ${GEOSERVICE_API_BASE_URL:-${CLIMATE_API_BASE_URL:-}}
+      GEOSERVICE_API_TOKEN: ${GEOSERVICE_API_TOKEN:-}
       GEOSERVICE_DHIS2_CONNECTIONS: ${GEOSERVICE_DHIS2_CONNECTIONS:-}
       CAPS_PLUGINS: ${CAPS_PLUGINS:-}
+      CAPS_API_TOKEN: ${CAPS_API_TOKEN:-}
     ports:
-      - "${API_PORT:-4000}:4000"
+      - "${API_BIND:-0.0.0.0}:${API_PORT:-4000}:4000"
     depends_on:
       caps_postgres:
         condition: service_healthy

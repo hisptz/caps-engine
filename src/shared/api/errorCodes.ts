@@ -1,5 +1,6 @@
 export const ApiErrorCode = {
   VALIDATION_ERROR: "validation_error",
+  UNAUTHORIZED: "unauthorized",
   NOT_FOUND: "not_found",
   INTERNAL_ERROR: "internal_error",
 

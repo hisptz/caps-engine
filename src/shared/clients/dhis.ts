@@ -3,6 +3,7 @@ import { env } from "@/shared/utils/env.ts";
 
 export const dhis2RestClient = axios.create({
   baseURL: `${env.DHIS2_BASE_URL}/api`,
+  allowAbsoluteUrls: false,
   headers: {
     "Content-Type": "application/json",
   },
@@ -19,8 +20,9 @@ export const dhis2RestClient = axios.create({
  * (e.g. `system/info`, `analytics/dataValueSet.json`).
  */
 export function createRouteClient(routeCode: string): AxiosInstance {
-  return axios.create({
+  const client = axios.create({
     baseURL: `${env.DHIS2_BASE_URL}/api/routes/${encodeURIComponent(routeCode)}/run`,
+    allowAbsoluteUrls: false,
     headers: {
       "Content-Type": "application/json",
     },
@@ -29,6 +31,27 @@ export function createRouteClient(routeCode: string): AxiosInstance {
       password: env.DHIS2_PASSWORD,
     },
   });
+  client.interceptors.request.use((config) => {
+    assertRoutePath(config.url ?? "");
+    return config;
+  });
+  return client;
+}
+
+// `..` (also percent-encoded) is collapsed by URL parsing, which would leave the route and
+// reach other staging endpoints as the CAPS service account.
+const DOT_SEGMENT = /(^|[/\\])(\.|%2e){2}([/\\?#]|$)/i;
+
+/** Throws when a route path could leave `/api/routes/<code>/run/`. */
+export function assertRoutePath(url: string): void {
+  const pathPart = url.split(/[?#]/, 1)[0] ?? "";
+  if (
+    /^[a-z][a-z0-9+.-]*:/i.test(pathPart) ||
+    pathPart.includes("\\") ||
+    DOT_SEGMENT.test(pathPart)
+  ) {
+    throw new Error(`Refusing route path "${url}": it must stay under the route`);
+  }
 }
 
 export function describeRouteError(error: unknown, routeCode: string): string {

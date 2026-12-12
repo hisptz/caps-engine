@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { PipelineExecutionStatus } from "@db/client.ts";
-import { DlxMonitor, replayDeadMessage } from "@/services/worker/services/monitor/monitor.ts";
+import { DlxMonitor } from "@/services/worker/services/monitor/monitor.ts";
 import { logger } from "@/shared/utils";
 import type { ConsumeMessage } from "amqplib";
 import type { PrismaClient } from "@db/client.ts";
@@ -31,6 +31,9 @@ type MockPrisma = {
   mergeRun: {
     updateMany: ReturnType<typeof vi.fn>;
   };
+  stepExecution: {
+    findUnique: ReturnType<typeof vi.fn>;
+  };
   $transaction: ReturnType<typeof vi.fn>;
 };
 
@@ -51,6 +54,9 @@ function buildMockPrisma(): MockPrisma {
     },
     mergeRun: {
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+    },
+    stepExecution: {
+      findUnique: vi.fn().mockResolvedValue(null),
     },
     $transaction: vi.fn(),
   };
@@ -75,6 +81,22 @@ function buildMockChannel() {
 
 // Shared state to capture the consume callback registered by DlxMonitor.start()
 let capturedConsumeHandler: ((msg: ConsumeMessage) => Promise<void>) | null = null;
+
+function deathOn(queue: string): Record<string, unknown> {
+  return {
+    "x-death": [
+      {
+        queue,
+        reason: "rejected",
+        time: { value: Math.floor(Date.now() / 1000) },
+        count: 1,
+        "routing-keys": [queue],
+        exchange: "",
+      },
+    ],
+    "x-first-death-queue": queue,
+  };
+}
 
 function buildDeadMessage(
   body: Record<string, unknown>,
@@ -145,11 +167,16 @@ beforeEach(async () => {
 
 describe("DlxMonitor — dead message handling", () => {
   it("marks a WAITING connector run FAILED when its connector message is dead-lettered", async () => {
-    await capturedConsumeHandler!(buildDeadMessage({ connectorRunId: "connector-run-1" }));
+    await capturedConsumeHandler!(
+      buildDeadMessage(
+        { connectorRunId: "d4a99fe6-81c5-5735-83cc-6c64f97e810a" },
+        deathOn("pipeline.connectors")
+      )
+    );
 
     expect(mockPrisma.connectorRun.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "connector-run-1", status: "WAITING" },
+        where: { id: "d4a99fe6-81c5-5735-83cc-6c64f97e810a", status: "WAITING" },
         data: expect.objectContaining({ status: "FAILED" }),
       })
     );
@@ -158,11 +185,16 @@ describe("DlxMonitor — dead message handling", () => {
   });
 
   it("marks a WAITING merge run FAILED when its merge message is dead-lettered", async () => {
-    await capturedConsumeHandler!(buildDeadMessage({ mergeRunId: "merge-run-1" }));
+    await capturedConsumeHandler!(
+      buildDeadMessage(
+        { mergeRunId: "bea4e719-b33b-5b3d-9468-099c9e048d19" },
+        deathOn("pipeline.connectors")
+      )
+    );
 
     expect(mockPrisma.mergeRun.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "merge-run-1", status: "WAITING" },
+        where: { id: "bea4e719-b33b-5b3d-9468-099c9e048d19", status: "WAITING" },
         data: expect.objectContaining({ status: "FAILED" }),
       })
     );
@@ -171,7 +203,7 @@ describe("DlxMonitor — dead message handling", () => {
   });
 
   it("marks execution FAILED when dead message arrives and execution is in RUNNING state", async () => {
-    const executionId = "exec-running-123";
+    const executionId = "351c07ea-0cbe-5d8c-98d8-6ad2e155b26c";
     mockPrisma.pipelineExecution.findUnique.mockResolvedValue({
       id: executionId,
       status: PipelineExecutionStatus.RUNNING,
@@ -192,7 +224,7 @@ describe("DlxMonitor — dead message handling", () => {
   });
 
   it("marks execution FAILED when execution is in AWAITING_STEP state", async () => {
-    const executionId = "exec-awaiting-456";
+    const executionId = "4b71297c-b9c8-5961-9a1c-c5a8b4fd10ae";
     mockPrisma.pipelineExecution.findUnique.mockResolvedValue({
       id: executionId,
       status: PipelineExecutionStatus.AWAITING_STEP,
@@ -209,7 +241,7 @@ describe("DlxMonitor — dead message handling", () => {
   });
 
   it("marks execution FAILED when execution is in PENDING state", async () => {
-    const executionId = "exec-pending-789";
+    const executionId = "5df0a19d-b6ac-5f0d-905e-ceff1a14d93b";
     mockPrisma.pipelineExecution.findUnique.mockResolvedValue({
       id: executionId,
       status: PipelineExecutionStatus.PENDING,
@@ -221,7 +253,7 @@ describe("DlxMonitor — dead message handling", () => {
   });
 
   it("does NOT update execution when it is already COMPLETED", async () => {
-    const executionId = "exec-done-999";
+    const executionId = "e56ee087-d682-56f7-ab25-00daae5649bd";
     mockPrisma.pipelineExecution.findUnique.mockResolvedValue({
       id: executionId,
       status: PipelineExecutionStatus.COMPLETED,
@@ -233,7 +265,7 @@ describe("DlxMonitor — dead message handling", () => {
   });
 
   it("does NOT update execution when it is already FAILED", async () => {
-    const executionId = "exec-already-failed";
+    const executionId = "75e590a3-cae1-53ce-9acf-4e9e0a77d198";
     mockPrisma.pipelineExecution.findUnique.mockResolvedValue({
       id: executionId,
       status: PipelineExecutionStatus.FAILED,
@@ -245,7 +277,7 @@ describe("DlxMonitor — dead message handling", () => {
   });
 
   it("creates an ExecutionLog entry for dead-lettered active executions", async () => {
-    const executionId = "exec-log-111";
+    const executionId = "94a80a98-3c41-5f63-b607-c3840b17508d";
     mockPrisma.pipelineExecution.findUnique.mockResolvedValue({
       id: executionId,
       status: PipelineExecutionStatus.RUNNING,
@@ -323,7 +355,9 @@ describe("DlxMonitor — dead message handling", () => {
   it("acks the message even when the execution is not found", async () => {
     mockPrisma.pipelineExecution.findUnique.mockResolvedValue(null);
 
-    await capturedConsumeHandler!(buildDeadMessage({ executionId: "ghost-id" }));
+    await capturedConsumeHandler!(
+      buildDeadMessage({ executionId: "60316545-26d4-5b93-902f-9052a7765c23" })
+    );
 
     expect(mockChannel.ack).toHaveBeenCalled();
   });
@@ -333,44 +367,74 @@ describe("DlxMonitor — dead message handling", () => {
     mockPrisma.pipelineExecution.findUnique.mockRejectedValue(new Error("DB connection lost"));
 
     await expect(
-      capturedConsumeHandler!(buildDeadMessage({ executionId: "exec-db-error" }))
+      capturedConsumeHandler!(
+        buildDeadMessage({ executionId: "4bf72f89-78bf-5063-8963-854d62244e7c" })
+      )
     ).resolves.toBeUndefined();
 
     expect(loggerSpy).toHaveBeenCalled();
     expect(mockChannel.ack).toHaveBeenCalled();
   });
-});
+  it("does not fail an execution named by a message from a queue that never carries it", async () => {
+    await capturedConsumeHandler!(
+      buildDeadMessage({ connectorRunId: "4f8c3f0e-3c1f-4a43-9a0f-111111111111" })
+    );
+    expect(mockPrisma.connectorRun.updateMany).not.toHaveBeenCalled();
 
-describe("replayDeadMessage", () => {
-  it("publishes to the correct target queue with the message body", async () => {
-    const channel = buildMockChannel();
-    const body = { executionId: "exec-replay-001", someField: "value" };
-
-    await replayDeadMessage(channel as never, "pipeline.executions", body);
-
-    expect(channel.sendToQueue).toHaveBeenCalledOnce();
-    const [queue, bufArg, options] = channel.sendToQueue.mock.calls[0]!;
-    expect(queue).toBe("pipeline.executions");
-    expect(JSON.parse((bufArg as Buffer).toString())).toEqual(body);
-    expect((options as Record<string, unknown>)["persistent"]).toBe(true);
+    await capturedConsumeHandler!(
+      buildDeadMessage(
+        { executionId: "4f8c3f0e-3c1f-4a43-9a0f-222222222222" },
+        deathOn("pipeline.connectors")
+      )
+    );
+    expect(mockPrisma.pipelineExecution.findUnique).not.toHaveBeenCalled();
+    expect(mockChannel.ack).toHaveBeenCalledTimes(2);
   });
 
-  it("sends with empty headers to strip x-death metadata", async () => {
-    const channel = buildMockChannel();
-
-    await replayDeadMessage(channel as never, "pipeline.executions", { executionId: "exec-strip" });
-
-    const [, , options] = channel.sendToQueue.mock.calls[0]!;
-    expect((options as Record<string, unknown>)["headers"]).toEqual({});
+  it("does not fail an execution for a malformed body or an unknown source queue", async () => {
+    await capturedConsumeHandler!(buildDeadMessage({ executionId: "not-a-uuid" }));
+    await capturedConsumeHandler!(
+      buildDeadMessage(
+        { executionId: "4f8c3f0e-3c1f-4a43-9a0f-333333333333" },
+        deathOn("some.other-queue")
+      )
+    );
+    expect(mockPrisma.pipelineExecution.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it("can replay to a step-specific queue", async () => {
-    const channel = buildMockChannel();
-    const body = { executionId: "exec-step", stepExecutionId: "step-exec-123" };
+  it("does not fail an execution when the step attempt in the message belongs to another one", async () => {
+    mockPrisma.stepExecution.findUnique.mockResolvedValue({
+      executionId: "4f8c3f0e-3c1f-4a43-9a0f-999999999999",
+    });
+    await capturedConsumeHandler!(
+      buildDeadMessage(
+        {
+          executionId: "4f8c3f0e-3c1f-4a43-9a0f-444444444444",
+          stepExecutionId: "4f8c3f0e-3c1f-4a43-9a0f-555555555555",
+        },
+        deathOn("pipeline.step-results")
+      )
+    );
+    expect(mockPrisma.pipelineExecution.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
 
-    await replayDeadMessage(channel as never, "step.climate-data-download", body);
-
-    const [queue] = channel.sendToQueue.mock.calls[0]!;
-    expect(queue).toBe("step.climate-data-download");
+  it("fails the execution for a step message whose attempt belongs to it", async () => {
+    const executionId = "4f8c3f0e-3c1f-4a43-9a0f-666666666666";
+    mockPrisma.stepExecution.findUnique.mockResolvedValue({ executionId });
+    mockPrisma.pipelineExecution.findUnique.mockResolvedValue({
+      id: executionId,
+      pipelineId: "pipeline-1",
+      status: PipelineExecutionStatus.AWAITING_STEP,
+      pipeline: { id: "pipeline-1", name: "Pipeline", config: {} },
+    });
+    await capturedConsumeHandler!(
+      buildDeadMessage(
+        { executionId, stepExecutionId: "4f8c3f0e-3c1f-4a43-9a0f-777777777777" },
+        deathOn("pipeline.step-results")
+      )
+    );
+    expect(mockPrisma.$transaction).toHaveBeenCalled();
   });
 });

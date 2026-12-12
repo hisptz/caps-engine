@@ -1,8 +1,9 @@
-import { merge } from "lodash-es";
+import { merge, pick } from "lodash-es";
 import {
   formatHandlerConfigIssues,
   formatHandlerContextIssues,
   getHandlerContextReplaceKeys,
+  hasHandlerContextSchema,
   validateHandlerConfig,
   validateHandlerContext,
 } from "@/shared/handlers/catalog.ts";
@@ -33,6 +34,29 @@ export class EffectiveHandlerConfigError extends Error {
 }
 
 /**
+ * Keeps only the override fields the handler's context schema declares, as parsed by it, so a
+ * run cannot change config-only fields (e.g. a push step's route). A handler without a context
+ * schema takes no overrides.
+ */
+function sanitizeOverride(
+  handlerKey: string,
+  override: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+  if (override === undefined || Object.keys(override).length === 0) return undefined;
+  if (!hasHandlerContextSchema(handlerKey)) return undefined;
+  const contextResult = validateHandlerContext(handlerKey, override);
+  if (!contextResult.success) {
+    const formatted = formatHandlerContextIssues(contextResult.issues);
+    throw new EffectiveHandlerConfigError(formatted.error, formatted.details);
+  }
+  const parsed = contextResult.data ?? {};
+  return pick(
+    parsed,
+    Object.keys(override).filter((key) => key in parsed)
+  );
+}
+
+/**
  * Merges pipeline execution context step overrides onto static handlerConfig.
  * Context wins on conflicts (deep merge), except for the handler's `contextReplaces` keys,
  * which the context replaces whole. Validates override and merged config.
@@ -44,15 +68,10 @@ export function resolveEffectiveHandlerConfig(args: {
   stepId: string;
 }): Record<string, unknown> {
   const base = args.handlerConfig ?? {};
-  const override = extractStepContextOverride(args.pipelineContext, args.stepId);
-
-  if (override !== undefined && Object.keys(override).length > 0) {
-    const contextResult = validateHandlerContext(args.handlerKey, override);
-    if (!contextResult.success) {
-      const formatted = formatHandlerContextIssues(contextResult.issues);
-      throw new EffectiveHandlerConfigError(formatted.error, formatted.details);
-    }
-  }
+  const override = sanitizeOverride(
+    args.handlerKey,
+    extractStepContextOverride(args.pipelineContext, args.stepId)
+  );
 
   let merged = base;
   if (override !== undefined && Object.keys(override).length > 0) {

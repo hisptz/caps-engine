@@ -201,4 +201,34 @@ describe("resolveEffectiveHandlerConfig for dhis2-instance-push", () => {
       EffectiveHandlerConfigError
     );
   });
+
+  it("ignores override fields the context schema does not declare (config-only fields)", () => {
+    const merged = resolveEffectiveHandlerConfig({
+      handlerKey: "prediction-trigger",
+      handlerConfig: baseConfig,
+      pipelineContext: {
+        steps: {
+          "step-1": {
+            period: { endPeriod: "202610", numberOfPeriodsToGenerate: 6 },
+            predictionSetupId: 99,
+            name: "someone-else",
+          },
+        },
+      },
+      stepId: "step-1",
+    });
+    expect(merged.period).toEqual({ endPeriod: "202610", numberOfPeriodsToGenerate: 6 });
+    expect(merged.predictionSetupId).toBe(3);
+    expect(merged.name).toBe("run-1");
+  });
+
+  it("takes no override at all for a handler without a context schema", () => {
+    const merged = resolveEffectiveHandlerConfig({
+      handlerKey: "prediction-poll",
+      handlerConfig: {},
+      pipelineContext: { steps: { "step-1": { anything: "goes" } } },
+      stepId: "step-1",
+    });
+    expect(merged).not.toHaveProperty("anything");
+  });
 });

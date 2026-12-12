@@ -1,4 +1,4 @@
-import path from "node:path";
+import { resolveOutputFile } from "@/services/worker/utils/dataValueSetFile.ts";
 import { chunk } from "lodash-es";
 import { z } from "zod";
 import type { AxiosInstance } from "axios";
@@ -10,7 +10,6 @@ import {
 } from "@/services/worker/types/service.ts";
 import { createRouteClient, describeRouteError, dhis2RestClient } from "@/shared/clients/dhis.ts";
 import { StepError } from "@/shared/utils/error.ts";
-import { env } from "@/shared/utils/env.ts";
 import type { DataValue } from "@/services/worker/types/data.ts";
 import { sendDataValues } from "@/services/worker/utils/sendDataValues.ts";
 import { periodToOccurredAt } from "@/services/worker/utils/periods.ts";
@@ -400,7 +399,7 @@ async function readPreviousStepFile(ctx: StepContext): Promise<DataValue[]> {
       "The push reads the previous step's values, but the previous step left no data value file. Put it after a step that writes one, such as DHIS2 Instance Pull."
     );
   }
-  const filePath = path.resolve(env.OUTPUTS_DIR, filename);
+  const filePath = resolveOutputFile(filename);
   const task = await ctx.tasks.startTask("read-file", { filePath });
   try {
     let raw: unknown;

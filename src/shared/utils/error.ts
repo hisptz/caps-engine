@@ -106,3 +106,15 @@ export function toErrorRecord(err: Error): {
 
   return { errorMessage, errorStack: err.stack, errorDetails: details };
 }
+
+/** One-line description of any error, safe to log or return: no request config or headers. */
+export function describeError(err: unknown): string {
+  if (err instanceof AxiosError) {
+    const { httpStatus, request, description } = axiosDetails(err);
+    return [err.message, request, httpStatus ? `HTTP ${httpStatus}` : undefined, description]
+      .filter(Boolean)
+      .join(" — ");
+  }
+  if (err instanceof Error) return err.message;
+  return typeof err === "string" ? err : "Unknown error";
+}

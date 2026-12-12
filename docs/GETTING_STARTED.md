@@ -97,9 +97,31 @@ CI (`.github/workflows/ci.yml`) on `main` and PRs to `main`: `bun run lint`, `fo
 | `CHAP_API_TOKEN`                    | Optional; used when CHAP reports `auth_required`.                                                                 |
 | `OUTPUTS_DIR`                       | Worker output directory. Default `./outputs`. Compose sets `/tmp/caps-outputs` on workers.                        |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`       | OTLP endpoint; empty string disables / default.                                                                   |
-| `CLIMATE_API_BASE_URL`              | Climate/openEO-style HTTP API. Schema default `http://localhost:8001`.                                            |
+| `GEOSERVICE_API_BASE_URL`           | Open Geo Service HTTP API. Default `http://localhost:8001`. The old name `CLIMATE_API_BASE_URL` is still read.    |
+| `CAPS_API_TOKEN`                    | Token (≥ 32 chars) required on every API request; see "Securing the API" below. Unset: API is open.               |
+| `GEOSERVICE_API_TOKEN`              | Bearer token CAPS sends to Open Geo Service: the secret of its `caps` token (operator tier). Unset: none sent.    |
 
 `.env.example` lists these plus Compose/Makefile names (`POSTGRES_*`, `RABBITMQ_USER`/`PASSWORD`, `API_PORT`, `DATABASE_URL_TEST`, `NODE_ENV`).
+
+### Securing the API
+
+The API has no users of its own; it trusts whoever can reach its port. It works like
+chap-core's `CHAP_API_TOKEN`: set `CAPS_API_TOKEN` (for example `openssl rand -hex 32`) and
+every request must carry it as `Authorization: Bearer <token>` or `Authorization: ApiToken
+<token>`. Give the DHIS2 `caps` route the same token so staging sends it with every proxied
+call:
+
+```json
+"auth": { "type": "api-token", "token": "<CAPS_API_TOKEN>" }
+```
+
+Requests without it get `401`; only the API reference (`/openapi`) stays open. The API sends no
+CORS headers: the app reaches it through the DHIS2 route, server-side, so browsers on other sites
+cannot read its responses.
+
+When Open Geo Service has authentication on, give it a `caps` token (operator tier) and set the
+same secret as `GEOSERVICE_API_TOKEN`. Compose publishes RabbitMQ and Open Geo Service on
+`127.0.0.1` only; set `API_BIND=127.0.0.1` too when DHIS2 runs on the same host.
 
 ### Compose / Makefile (not in `env.ts`)
 
@@ -113,7 +135,7 @@ CI (`.github/workflows/ci.yml`) on `main` and PRs to `main`: `bun run lint`, `fo
 | `CHAP_NETWORK` / `CHAP_DATABASE_URL` / `CHAP_RABBITMQ_URL` | `docker-compose.chap.yml` overlay.                        |
 | `NODE_ENV`                                                 | Present in `.env.example`; not in `env.ts`.               |
 
-`docker-compose.yml` passes `CLIMATE_API_BASE_URL` into api, workers, and scheduler. Inside containers, `localhost` in that URL is the container itself — point it at a reachable climate service hostname on the Compose network.
+`docker-compose.yml` passes `GEOSERVICE_API_BASE_URL` into api, workers, and scheduler. Inside containers, `localhost` in that URL is the container itself — point it at a reachable climate service hostname on the Compose network.
 
 ## Project structure
 

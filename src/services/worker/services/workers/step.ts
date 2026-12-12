@@ -58,6 +58,14 @@ export class StepWorker {
       return;
     }
 
+    // The attempt must belong to the execution the job names
+    if (stepExecution.executionId !== executionId) {
+      logger.warn(
+        `[step-worker] Ignoring job whose attempt belongs to another execution executionId=${executionId} stepExecutionId=${stepExecutionId}`
+      );
+      return;
+    }
+
     if (
       execution.status === PipelineExecutionStatus.CANCELLED ||
       execution.status === PipelineExecutionStatus.PAUSED ||
@@ -207,11 +215,21 @@ export class StepWorker {
         ...(permanent ? { retryable: false } : {}),
       });
 
+      const columns = errorColumns(err);
       await prisma.stepExecution.update({
         where: { id: stepExecutionId },
         data: {
           status: StepExecutionStatus.FAILED,
-          ...errorColumns(err),
+          ...columns,
+          // The coordinator reads "no retry" from here, not from the result message
+          ...(permanent
+            ? {
+                errorDetails: {
+                  ...((columns.errorDetails as Record<string, unknown> | undefined) ?? {}),
+                  retryable: false,
+                },
+              }
+            : {}),
           finishedAt: new Date(),
         },
       });

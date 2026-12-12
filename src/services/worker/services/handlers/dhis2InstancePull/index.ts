@@ -461,7 +461,16 @@ export const dhis2InstancePull: StepHandler = {
             let written = 0;
             let unmapped = 0;
             let closedValues = 0;
+            let outsideRequest = 0;
+            const requestedPeriods = new Set(periodChunk);
+            const requestedOrgUnits = new Set(orgUnitChunk);
             for (const value of sourceValues) {
+              // Keep only what this chunk asked for: a source may return more (other org units
+              // or periods), which must not reach staging or, through a push, other instances.
+              if (!requestedOrgUnits.has(value.orgUnit) || !requestedPeriods.has(value.period)) {
+                outsideRequest += 1;
+                continue;
+              }
               const combo = value.categoryOptionCombo
                 ? comboTarget.get(`${value.dataElement}.${value.categoryOptionCombo}`)
                 : undefined;
@@ -470,7 +479,11 @@ export const dhis2InstancePull: StepHandler = {
                 unmapped += 1;
                 continue;
               }
-              const orgUnit = stagingOrgUnitBySource.get(value.orgUnit) ?? value.orgUnit;
+              const orgUnit = stagingOrgUnitBySource.get(value.orgUnit);
+              if (!orgUnit) {
+                outsideRequest += 1;
+                continue;
+              }
               if (closedPeriods.get(orgUnit)?.has(value.period)) {
                 closedValues += 1;
                 continue;
@@ -490,6 +503,13 @@ export const dhis2InstancePull: StepHandler = {
               await task.log("WARN", "Source returned values for items that weren't requested", {
                 unmapped,
               });
+            }
+            if (outsideRequest > 0) {
+              await task.log(
+                "WARN",
+                "Left out values for org units or periods that weren't requested",
+                { outsideRequest }
+              );
             }
             await task.succeed({
               values: written,

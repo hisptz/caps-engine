@@ -18,6 +18,7 @@ import {
   resolveOutputSpecs,
 } from "@/services/worker/services/handlers/thresholdGeneration/utils/outputSpecs.ts";
 import { uniqueDataValueSetFilename } from "@/services/worker/utils/dataValueSetFile.ts";
+import { resolveThresholdYears } from "@/services/worker/services/handlers/thresholdGeneration/utils/years.ts";
 
 // ============================================================
 // Handler
@@ -32,7 +33,7 @@ import { uniqueDataValueSetFilename } from "@/services/worker/utils/dataValueSet
  * Single output: calculationMethod + outputDataElementId
  * Batch output: outputs[] with one data element per method
  *
- * Output: { filename: string; count: number }
+ * Output: { filename: string; count: number; years: number[] }
  */
 export const thresholdGeneration: StepHandler = {
   async execute(ctx) {
@@ -40,10 +41,12 @@ export const thresholdGeneration: StepHandler = {
 
     const outputSpecs = resolveOutputSpecs(config);
     const needsCsumWindow = outputSpecsNeedCsumWindow(outputSpecs);
+    const years = resolveThresholdYears(config.period);
 
     await ctx.log("INFO", "Starting threshold generation", {
       periodType: config.period.periodType,
-      years: config.period.years,
+      years,
+      yearOffset: config.period.mode === "relative" ? config.period.yearOffset : undefined,
       yearsToInclude: config.period.yearsToInclude,
       methods: outputSpecs.map((s) => s.calculationMethod),
     });
@@ -53,11 +56,11 @@ export const thresholdGeneration: StepHandler = {
 
     const resolvePeriodTask = await ctx.tasks.startTask("resolve-periods", {
       period: config.period,
+      years,
     });
     const allHistoricalPeriods = new Set<string>();
     try {
-      for (const yearStr of config.period.years) {
-        const year = parseInt(yearStr, 10);
+      for (const year of years) {
         const subPeriods = generateSubPeriods(year, config.period.periodType);
         for (const subPeriod of subPeriods) {
           const historical = getHistoricalSubPeriods(subPeriod, year, config.period.yearsToInclude);
@@ -124,8 +127,7 @@ export const thresholdGeneration: StepHandler = {
       }
 
       dataValues = [];
-      for (const yearStr of config.period.years) {
-        const year = parseInt(yearStr, 10);
+      for (const year of years) {
         const subPeriods = generateSubPeriods(year, config.period.periodType);
 
         for (const subPeriod of subPeriods) {
@@ -214,6 +216,6 @@ export const thresholdGeneration: StepHandler = {
       count: dataValues.length,
     });
 
-    return { filename: outputFilename, count: dataValues.length };
+    return { filename: outputFilename, count: dataValues.length, years };
   },
 };

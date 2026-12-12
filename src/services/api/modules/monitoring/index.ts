@@ -8,7 +8,6 @@ import {
   taskExecutionIdParams,
   listExecutionsQuery,
   listDeadLettersQuery,
-  replayDeadLetterBody,
   triggerPipelineBody,
   retryStepExecutionBody,
   durationsQuery,
@@ -79,18 +78,6 @@ export const monitoringModule = new Elysia({ prefix: "/monitoring" })
       responses: {
         "200": { description: "Paginated dead letter log entries" },
         "400": { description: "Invalid query parameters" },
-      },
-    },
-  })
-  .post("/dead-letters/replay", ({ body }) => monitoringService.replayDeadLetter(body), {
-    body: replayDeadLetterBody,
-    detail: {
-      summary: "Replay dead letter",
-      tags: ["Dead Letters"],
-      operationId: "replayDeadLetter",
-      responses: {
-        "200": { description: "Message replayed successfully" },
-        "400": { description: "Invalid target queue or request body" },
       },
     },
   })

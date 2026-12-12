@@ -6,12 +6,17 @@ import {
   PrismaClient,
 } from "@db/client";
 import type { Channel, ConsumeMessage } from "amqplib";
-import type { ChannelWrapper } from "amqp-connection-manager";
 import { logger } from "@/shared/utils";
 import type { InputJsonValue } from "@prisma/client/runtime/client";
 import { QUEUES } from "@/services/worker/constants/monitor.ts";
 import { notifyPipelineFailure } from "@/services/worker/utils/notifications.ts";
 import { finishExecution } from "@/shared/pipeline/finishExecution.ts";
+import {
+  connectorQueueMessageSchema,
+  pipelineJobMessageSchema,
+  stepJobMessageSchema,
+  stepResultMessageSchema,
+} from "@/shared/pipeline/messages.ts";
 
 // ============================================================
 // Dead message metadata
@@ -32,6 +37,12 @@ interface DeadMessageHeaders {
   "x-first-death-queue"?: string;
   "x-first-death-reason"?: string;
 }
+
+type DeadMessageTarget =
+  | { kind: "execution"; executionId: string }
+  | { kind: "connector-run"; id: string; executionId?: undefined }
+  | { kind: "merge-run"; id: string; executionId?: undefined }
+  | { kind: "none"; why: string; executionId?: undefined };
 
 // ============================================================
 // Dead letter monitor
@@ -87,34 +98,72 @@ export class DlxMonitor {
       body,
     });
 
-    // Attempt to extract executionId from the dead message body.
-    // Both PipelineJobMessage and StepJobMessage carry executionId.
-    const executionId = (body.executionId as string) ?? null;
+    // Act only on what the message's own queue carries, and only when its ids agree with the
+    // database: a malformed or foreign message must not fail an unrelated execution.
+    const target = await this.resolveDeadMessageTarget(sourceQueue, body);
+    const executionId = target.executionId;
 
-    if (executionId) {
+    if (target.kind === "execution" && executionId) {
       await this.markExecutionFailed(executionId, sourceQueue, reason);
     }
-
-    // ConnectorJobMessage carries a connector run id instead
-    const connectorRunId = typeof body.connectorRunId === "string" ? body.connectorRunId : null;
-    if (connectorRunId) {
-      await this.markConnectorRunFailed(connectorRunId, sourceQueue, reason);
+    if (target.kind === "connector-run") {
+      await this.markConnectorRunFailed(target.id, sourceQueue, reason);
+    }
+    if (target.kind === "merge-run") {
+      await this.markMergeRunFailed(target.id, sourceQueue, reason);
+    }
+    if (target.kind === "none") {
+      logger.warn(`[dlx-monitor] Dead message changes nothing (${target.why}) from ${sourceQueue}`);
     }
 
-    // A merge decision whose message died would leave its merge run WAITING
-    const mergeRunId = typeof body.mergeRunId === "string" ? body.mergeRunId : null;
-    if (mergeRunId) {
-      await this.markMergeRunFailed(mergeRunId, sourceQueue, reason);
-    }
-
-    // Store the dead message for inspection and potential replay
+    // Store the dead message for inspection
     await this.logDeadMessage({
-      executionId,
+      executionId: executionId ?? null,
       sourceQueue,
       reason,
       body,
       xDeath,
     });
+  }
+
+  private async resolveDeadMessageTarget(
+    sourceQueue: string,
+    body: Record<string, unknown>
+  ): Promise<DeadMessageTarget> {
+    if (sourceQueue === QUEUES.PIPELINE_EXECUTIONS) {
+      const parsed = pipelineJobMessageSchema.safeParse(body);
+      if (!parsed.success) return { kind: "none", why: "not a pipeline job message" };
+      return { kind: "execution", executionId: parsed.data.executionId };
+    }
+
+    if (sourceQueue === QUEUES.STEP_RESULTS || QUEUES.STEP.includes(sourceQueue)) {
+      const schema =
+        sourceQueue === QUEUES.STEP_RESULTS ? stepResultMessageSchema : stepJobMessageSchema;
+      const parsed = schema.safeParse(body);
+      if (!parsed.success) return { kind: "none", why: "not a step message" };
+      const { executionId, stepExecutionId } = parsed.data;
+      const attempt = await this.prisma.stepExecution.findUnique({
+        where: { id: stepExecutionId },
+        select: { executionId: true },
+      });
+      if (attempt?.executionId !== executionId) {
+        return {
+          kind: "none",
+          why: "its step attempt does not belong to the execution it names",
+        };
+      }
+      return { kind: "execution", executionId };
+    }
+
+    if (sourceQueue === QUEUES.PIPELINE_CONNECTORS) {
+      const parsed = connectorQueueMessageSchema.safeParse(body);
+      if (!parsed.success) return { kind: "none", why: "not a connector or merge message" };
+      return "mergeRunId" in parsed.data
+        ? { kind: "merge-run", id: parsed.data.mergeRunId }
+        : { kind: "connector-run", id: parsed.data.connectorRunId };
+    }
+
+    return { kind: "none", why: "unknown source queue" };
   }
 
   private async markMergeRunFailed(
@@ -216,7 +265,7 @@ export class DlxMonitor {
     }
   }
 
-  // Write a structured record of the dead message for the replay API
+  // Write a structured record of the dead message for inspection
   private async logDeadMessage(details: {
     executionId: string | null;
     sourceQueue: string;
@@ -258,24 +307,4 @@ export class DlxMonitor {
       },
     });
   }
-}
-
-// ============================================================
-// Replay — re-publishes a dead message back to its source queue
-// Call this from an admin API endpoint when you want to retry
-// a dead-lettered message
-// ============================================================
-
-export async function replayDeadMessage(
-  channel: Pick<ChannelWrapper, "sendToQueue">,
-  targetQueue: string,
-  messageBody: Record<string, unknown>
-) {
-  // Resolves once the broker confirms the publish
-  await channel.sendToQueue(targetQueue, Buffer.from(JSON.stringify(messageBody)), {
-    persistent: true,
-    // Strip x-death headers so RabbitMQ treats this as a fresh message
-    headers: {},
-  });
-  logger.info(`[dlx-monitor] Replayed message to ${targetQueue}:`, messageBody);
 }

@@ -1,6 +1,5 @@
 import { StepSkippedError, type StepHandler } from "@/services/worker/types/service.ts";
-import { env } from "@/shared/utils/env.ts";
-import path from "node:path";
+import { resolveOutputFile } from "@/services/worker/utils/dataValueSetFile.ts";
 import type { TrackerImportBody, TrackerImportReport } from "@/services/worker/types/tracker.ts";
 import { postTrackerEvents } from "@/services/worker/utils/dhis2.ts";
 import { AxiosError } from "axios";
@@ -38,7 +37,7 @@ export const eventDataUpload: StepHandler = {
       );
     }
 
-    const filePath = path.resolve(env.OUTPUTS_DIR, filename);
+    const filePath = resolveOutputFile(filename);
 
     await ctx.log("INFO", "Reading tracker events file", { filePath });
 

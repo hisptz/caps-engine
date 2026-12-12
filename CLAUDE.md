@@ -212,17 +212,21 @@ Integration tests need a real Postgres and RabbitMQ (`DATABASE_URL_TEST`, `RABBI
 
 Key variables (see `.env.example`):
 
-| Variable            | Purpose                                                        | Default            |
-| ------------------- | -------------------------------------------------------------- | ------------------ |
-| `DATABASE_URL`      | PostgreSQL connection string                                   | —                  |
-| `DATABASE_URL_TEST` | Postgres connection string for vitest                          | —                  |
-| `RABBITMQ_URL`      | RabbitMQ URI                                                   | `amqp://localhost` |
-| `API_PORT`          | Port exposed on the host for the API                           | `4000`             |
-| `NODE_ENV`          | Runtime environment (`production`, `development`, `test`)      | `production`       |
-| `CHAP_NETWORK`      | Docker network CHAP is on (only for `docker-compose.chap.yml`) | —                  |
-| `CHAP_DATABASE_URL` | Postgres URL pointing at CHAP's shared postgres instance       | —                  |
-| `CHAP_RABBITMQ_URL` | RabbitMQ URL pointing at CHAP's shared RabbitMQ instance       | —                  |
-| `CAPS_PLUGINS`      | Non-built-in plugins to switch on (keys, comma-separated, `*`) | none               |
+| Variable                  | Purpose                                                           | Default                 |
+| ------------------------- | ----------------------------------------------------------------- | ----------------------- |
+| `DATABASE_URL`            | PostgreSQL connection string                                      | —                       |
+| `DATABASE_URL_TEST`       | Postgres connection string for vitest                             | —                       |
+| `RABBITMQ_URL`            | RabbitMQ URI                                                      | `amqp://localhost`      |
+| `API_PORT`                | Port exposed on the host for the API                              | `4000`                  |
+| `NODE_ENV`                | Runtime environment (`production`, `development`, `test`)         | `production`            |
+| `CHAP_NETWORK`            | Docker network CHAP is on (only for `docker-compose.chap.yml`)    | —                       |
+| `CHAP_DATABASE_URL`       | Postgres URL pointing at CHAP's shared postgres instance          | —                       |
+| `CHAP_RABBITMQ_URL`       | RabbitMQ URL pointing at CHAP's shared RabbitMQ instance          | —                       |
+| `CAPS_PLUGINS`            | Non-built-in plugins to switch on (keys, comma-separated, `*`)    | none                    |
+| `API_BIND`                | Host address Compose publishes the API port on                    | `0.0.0.0`               |
+| `CAPS_API_TOKEN`          | Token every API request must carry (Bearer / DHIS2 ApiToken)      | unset = open API        |
+| `GEOSERVICE_API_BASE_URL` | Open Geo Service URL (old name `CLIMATE_API_BASE_URL` still read) | `http://localhost:8001` |
+| `GEOSERVICE_API_TOKEN`    | Bearer token CAPS sends to Open Geo Service (its `caps` token)    | none                    |
 
 Use `docker-compose.yml` (via `make up`) to run PostgreSQL and RabbitMQ locally, or `make up-chap` to connect to CHAP's existing instances.
 

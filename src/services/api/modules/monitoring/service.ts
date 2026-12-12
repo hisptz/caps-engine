@@ -6,13 +6,11 @@ import {
   TaskExecutionStatus,
 } from "@db/client";
 import { apiDb } from "@/services/api/utils/db.ts";
-import { apiChannel } from "@/services/api/utils/amqp.ts";
 import { MonitoringQueries } from "@/services/api/utils/monitoring/queries.ts";
 import { StepRetryError, StepRetryService } from "@/services/api/utils/monitoring/retry.ts";
 import { PipelineQueries } from "@/services/api/utils/pipeline/queries.ts";
 import { validatePipelineInputContext } from "@/services/api/utils/pipeline/inputContextValidation.ts";
 import { TriggerService } from "@/services/scheduler/trigger-service.ts";
-import { replayDeadMessage } from "@/services/worker/services/monitor/monitor.ts";
 import { QUEUES } from "@/services/worker/constants/monitor.ts";
 import { enqueueOutboxMessage } from "@/shared/pipeline/outbox.ts";
 import { apiError, badRequest, notFound } from "@/shared/api/errors.ts";
@@ -20,16 +18,11 @@ import { ApiErrorCode } from "@/shared/api/errorCodes.ts";
 import type {
   ListExecutionsQuery,
   ListDeadLettersQuery,
-  ReplayDeadLetterBody,
   TriggerPipelineBody,
   RetryStepExecutionBody,
 } from "@/services/api/modules/monitoring/model.ts";
 
-const ALLOWED_DEAD_LETTER_QUEUES: string[] = [
-  QUEUES.PIPELINE_EXECUTIONS,
-  QUEUES.STEP_RESULTS,
-  ...QUEUES.STEP,
-];
+const DEAD_LETTER_LOG_MESSAGE = "Dead letter received";
 
 const TERMINAL_EXECUTION_STATUSES: PipelineExecutionStatus[] = [
   PipelineExecutionStatus.COMPLETED,
@@ -101,7 +94,7 @@ export class MonitoringService {
     const skip = (page - 1) * pageSize;
 
     const where = {
-      message: "Dead letter received",
+      message: DEAD_LETTER_LOG_MESSAGE,
       ...(pipelineId ? { execution: { pipelineId } } : {}),
     };
 
@@ -120,45 +113,6 @@ export class MonitoringService {
       logs,
       pagination: { page, pageSize, total, pages: Math.ceil(total / pageSize) },
     };
-  }
-
-  async replayDeadLetter(body: ReplayDeadLetterBody) {
-    const { targetQueue, messageBody, executionId } = body;
-
-    if (!ALLOWED_DEAD_LETTER_QUEUES.includes(targetQueue)) {
-      throw badRequest(
-        `Invalid targetQueue. Allowed queues: ${ALLOWED_DEAD_LETTER_QUEUES.join(", ")}`,
-        ApiErrorCode.VALIDATION_ERROR
-      );
-    }
-
-    if (executionId) {
-      const execution = await apiDb.pipelineExecution.findUnique({ where: { id: executionId } });
-      if (!execution) {
-        throw notFound("Execution not found", ApiErrorCode.EXECUTION_NOT_FOUND);
-      }
-    }
-
-    await replayDeadMessage(apiChannel(), targetQueue, messageBody);
-
-    if (executionId) {
-      await apiDb.pipelineExecution.update({
-        where: { id: executionId },
-        data: { status: PipelineExecutionStatus.PENDING, currentStepIndex: 0, finishedAt: null },
-      });
-
-      const replayedAt = new Date().toISOString();
-      await apiDb.executionLog.create({
-        data: {
-          executionId,
-          level: LogLevel.INFO,
-          message: "Dead letter replayed via API",
-          metadata: { targetQueue, replayedAt },
-        },
-      });
-    }
-
-    return { replayed: true, targetQueue, executionId: executionId ?? null };
   }
 
   async cancelExecution(id: string) {

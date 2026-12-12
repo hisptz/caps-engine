@@ -1,6 +1,5 @@
 import { StepSkippedError, type StepHandler } from "@/services/worker/types/service.ts";
-import { env } from "@/shared/utils/env.ts";
-import path from "node:path";
+import { resolveOutputFile } from "@/services/worker/utils/dataValueSetFile.ts";
 import type { DataValueSet, ImportSummary } from "@/services/worker/types/data.ts";
 import { postDataValueSet } from "@/services/worker/utils/dhis2.ts";
 import { groupConflicts, StepError } from "@/shared/utils/error.ts";
@@ -39,7 +38,7 @@ export const dhis2DataUpload: StepHandler = {
       );
     }
 
-    const filePath = path.resolve(env.OUTPUTS_DIR, filename);
+    const filePath = resolveOutputFile(filename);
 
     await ctx.log("INFO", "Reading data value set file", { filePath });
 

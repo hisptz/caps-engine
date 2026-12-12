@@ -29,12 +29,6 @@ export const listDeadLettersQuery = z.object({
   pageSize: z.coerce.number().min(1).max(100).default(25),
 });
 
-export const replayDeadLetterBody = z.object({
-  targetQueue: z.string().min(1),
-  messageBody: z.record(z.string(), z.unknown()),
-  executionId: z.uuid().optional(),
-});
-
 export const triggerPipelineBody = z.object({
   context: z.record(z.string(), z.unknown()).optional(),
 });
@@ -67,6 +61,5 @@ export const trendsQuery = z.object({
 
 export type ListExecutionsQuery = z.infer<typeof listExecutionsQuery>;
 export type ListDeadLettersQuery = z.infer<typeof listDeadLettersQuery>;
-export type ReplayDeadLetterBody = z.infer<typeof replayDeadLetterBody>;
 export type TriggerPipelineBody = z.infer<typeof triggerPipelineBody>;
 export type RetryStepExecutionBody = z.infer<typeof retryStepExecutionBody>;

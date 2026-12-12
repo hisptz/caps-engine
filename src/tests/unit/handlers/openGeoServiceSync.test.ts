@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { AxiosError, AxiosHeaders } from "axios";
 import { buildMockContext } from "@/tests/utils/helpers.ts";
+import { StepWaitingError } from "@/services/worker/types/service.ts";
 
 vi.mock("@/shared/clients/climateApi.ts", () => ({
   climateApiClient: { get: vi.fn(), post: vi.fn() },
@@ -66,13 +67,29 @@ function routeGets(plans: Record<string, unknown>, jobs: Record<string, unknown[
   });
 }
 
+/**
+ * Runs the step the way the worker does: each StepWaitingError schedules another check of the
+ * same attempt after `retryAfterMs`, with the state it carried. Returns the final result or error.
+ */
 async function run(handlerConfig: Record<string, unknown>) {
   const ctx = buildMockContext({ handlerConfig });
-  const promise = openGeoServiceSync.execute(ctx);
-  // Keep the rejection observed while timers advance; the test awaits it afterwards.
+  const waits: StepWaitingError[] = [];
+  const promise = (async () => {
+    for (;;) {
+      try {
+        return await openGeoServiceSync.execute(ctx);
+      } catch (err) {
+        if (!(err instanceof StepWaitingError)) throw err;
+        waits.push(err);
+        await vi.advanceTimersByTimeAsync(err.retryAfterMs);
+        // The worker carries the state as JSON (outbox message, step output).
+        ctx.waitState = JSON.parse(JSON.stringify(err.state ?? {}));
+      }
+    }
+  })();
+  // Keep the rejection observed; the test awaits it afterwards.
   promise.catch(() => undefined);
-  await vi.advanceTimersByTimeAsync(60_000);
-  return { ctx, promise };
+  return { ctx, promise, waits };
 }
 
 describe("open-climate-service-sync handler", () => {
@@ -100,15 +117,19 @@ describe("open-climate-service-sync handler", () => {
     });
   });
 
-  it("queues a sync and polls its job until it succeeds", async () => {
+  it("queues a sync and checks its job until it succeeds, holding nothing in between", async () => {
     routeGets(
       { temp: plan("append") },
       { job_1: [job("job_1", "running"), job("job_1", "successful")] }
     );
     mockPost.mockResolvedValue(accepted("job_1"));
 
-    const { promise } = await run({ datasetIds: ["temp"], end: "2026-08-31", polling });
+    const { promise, waits } = await run({ datasetIds: ["temp"], end: "2026-08-31", polling });
     const result = (await promise) as OpenGeoServiceSyncOutput;
+
+    // queued, then "running": two waits of one poll interval each, then "successful"
+    expect(waits.map((w) => w.retryAfterMs)).toEqual([1_000, 1_000]);
+    expect(waits[0]!.state).toMatchObject({ pending: { temp: { jobId: "job_1" } } });
 
     expect(mockPost).toHaveBeenCalledWith(
       "/sync/temp",
@@ -213,10 +234,10 @@ describe("open-climate-service-sync handler", () => {
 });
 
 describe("open-climate-service-sync config", () => {
-  it("defaults to failing on error and to polling under the consumer timeout", () => {
+  it("defaults to failing on error and to waiting up to 25 minutes", () => {
     const config = openGeoServiceSyncConfigSchema.parse({ datasetIds: ["temp"] });
     expect(config.onFailure).toBe("fail");
-    expect(config.polling.pollIntervalMs * config.polling.maxAttempts).toBeLessThan(30 * 60_000);
+    expect(config.polling.pollIntervalMs * config.polling.maxAttempts).toBe(25 * 60_000);
   });
 
   it("rejects an empty or duplicated dataset list", () => {

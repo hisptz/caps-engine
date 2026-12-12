@@ -141,6 +141,12 @@ describe("StepWorker: failures", () => {
     const result = prisma.outboxMessage.create.mock.calls[0]![0].data;
     expect(result.destination).toBe(STEP_RESULTS_QUEUE);
     expect(result.payload).toMatchObject({ succeeded: false, retryable: false });
+    // The coordinator reads it from the attempt's row, not from the message
+    const finish = prisma.stepExecution.update.mock.calls.at(-1)![0];
+    expect(finish.data).toMatchObject({
+      status: StepExecutionStatus.FAILED,
+      errorDetails: expect.objectContaining({ retryable: false }),
+    });
   });
 
   it("leaves an ordinary failure retryable", async () => {
@@ -161,5 +167,18 @@ describe("StepWorker: step context", () => {
     await worker.handle(message);
 
     expect(seenPipelineNames).toEqual(["Malaria weekly"]);
+  });
+});
+
+describe("StepWorker: attempt ownership", () => {
+  it("ignores a job whose attempt belongs to another execution", async () => {
+    const { worker, prisma } = setup("test-pipeline-name");
+    seenPipelineNames.length = 0;
+
+    await worker.handle({ ...message, executionId: "another-execution-id" });
+
+    expect(seenPipelineNames).toEqual([]);
+    expect(prisma.stepExecution.update).not.toHaveBeenCalled();
+    expect(prisma.outboxMessage.create).not.toHaveBeenCalled();
   });
 });
