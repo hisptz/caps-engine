@@ -1,3 +1,9 @@
+## [3.5.1](https://github.com/hisptz/caps-engine/compare/v3.5.0...v3.5.1) (2026-12-12)
+
+### Bug Fixes
+
+- enhance job building logic ([93d4dea](https://github.com/hisptz/caps-engine/commit/93d4dea1806906959bd5147af390347fca7ede90))
+
 # [3.5.0](https://github.com/hisptz/caps-engine/compare/v3.4.2...v3.5.0) (2026-12-12)
 
 ### Features
