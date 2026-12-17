@@ -1,0 +1,133 @@
+// ============================================================
+// BULLETIN CLUSTER
+// What the bulletin app stores in CAPS: programmes (one bulletin
+// stream each, with who may do what) and the shared templates they
+// link. IDs are 11-character DHIS2-style UIDs, which the app may
+// choose itself so a repeated create is safe. Every record people
+// edit carries a revision; a write based on an older one is refused.
+// The actor columns hold the DHIS2 user the app sends with a write.
+// ============================================================
+
+model Programme {
+  id     String          @id
+  name   String          @unique
+  status ProgrammeStatus @default(SETUP)
+
+  // 1–6 while status is SETUP: where "Save and finish later" resumes
+  setupStep Int?
+
+  source ProgrammeSource
+  // ROUTINE only; CHAP programmes use their prediction setup's period type
+  periodType ProgrammePeriodType?
+  icon       String?
+
+  // Who holds each programme role: { programmeOfficer|reviewerCertifier|programmeManager:
+  // { userGroups: [{ id, name }], users: [{ id, username }] } }. What each role may do is fixed
+  // in code (src/shared/bulletin/access.ts).
+  roles Json
+
+  // The certifier must not be the one who generated the bulletin
+  separateCertifier Boolean @default(true)
+
+  // CHAP only: [{ id, name }]
+  predictionSetup Json @default("[]")
+  // [{ name, role, unit?, dataItem: { id, name, type }, aggregation }]
+  observedData    Json @default("[]")
+  // [{ level, status, text }]
+  actions         Json @default("[]")
+
+  revision Int @default(1)
+
+  createdAt         DateTime @default(now())
+  createdById       String
+  createdByUsername String
+  updatedAt         DateTime @updatedAt
+  updatedById       String
+  updatedByUsername String
+
+  templates ProgrammeTemplate[]
+
+  @@map("programmes")
+}
+
+// A shared template a programme uses, with that programme's settings for it
+model ProgrammeTemplate {
+  programmeId String
+  templateId  String
+  // Order the programme lists its templates in
+  position    Int
+
+  // The prediction setup this template reports on; null for routine reports
+  predictionSetupId      String?
+  // { mode: "SETUP_LEVEL" } or { mode: "OFFICER_SELECTS", levels: [1, 2] }
+  orgUnitLevel           Json
+  // A recipient list kept by the bulletin app
+  defaultRecipientListId String?
+  defaultChannels        String[]
+
+  programme Programme        @relation(fields: [programmeId], references: [id], onDelete: Cascade)
+  template  BulletinTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict)
+
+  @@id([programmeId, templateId])
+  @@index([templateId])
+  @@map("programme_templates")
+}
+
+// A bulletin layout of its own; programmes link it. The HTML is the source of truth: blocks and
+// requires are worked out from it on every save.
+model BulletinTemplate {
+  id     String                 @id
+  name   String
+  editor BulletinTemplateEditor
+  status BulletinTemplateStatus @default(DRAFT)
+
+  // Bumped when the html or page settings change; every version is kept
+  version         Int    @default(1)
+  pageSize        String @default("A4")
+  pageOrientation String @default("PORTRAIT")
+  html            String
+  sha256          String
+  // [{ type, attributes, line }] from the html's <bulletin-block> elements
+  blocks          Json
+  // { prediction, data: [names], visualizations: [ids], maps: [ids] }
+  requires        Json
+  // Check warnings of the current version: [{ line, severity, message }]
+  warnings        Json   @default("[]")
+  // The guided builder's own state, stored as sent
+  builder         Json?
+
+  revision Int @default(1)
+
+  createdAt         DateTime @default(now())
+  createdById       String
+  createdByUsername String
+  updatedAt         DateTime @updatedAt
+  updatedById       String
+  updatedByUsername String
+
+  versions   BulletinTemplateVersion[]
+  programmes ProgrammeTemplate[]
+
+  @@map("bulletin_templates")
+}
+
+model BulletinTemplateVersion {
+  templateId      String
+  version         Int
+  pageSize        String
+  pageOrientation String
+  html            String
+  sha256          String
+  blocks          Json
+  requires        Json
+  warnings        Json
+
+  savedAt         DateTime @default(now())
+  savedById       String
+  savedByUsername String
+
+  template BulletinTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@id([templateId, version])
+  @@map("bulletin_template_versions")
+}

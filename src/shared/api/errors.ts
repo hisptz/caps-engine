@@ -34,6 +34,9 @@ export const notFound = (message: string, code: string, details?: unknown): ApiE
 export const badRequest = (message: string, code: string, details?: unknown): ApiError =>
   apiError(400, code, message, details);
 
+export const forbidden = (message: string, code: string, details?: unknown): ApiError =>
+  apiError(403, code, message, details);
+
 export const conflict = (message: string, code: string, details?: unknown): ApiError =>
   apiError(409, code, message, details);
 

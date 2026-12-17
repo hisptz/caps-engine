@@ -124,3 +124,35 @@ enum RemoteItemType {
   INDICATOR
   PROGRAM_INDICATOR
 }
+
+// ============================================================
+// BULLETIN ENUMS
+// ============================================================
+
+enum ProgrammeStatus {
+  SETUP
+  ACTIVE
+  INACTIVE
+}
+
+enum ProgrammeSource {
+  CHAP
+  ROUTINE
+}
+
+enum ProgrammePeriodType {
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+}
+
+enum BulletinTemplateEditor {
+  BUILDER
+  CODE
+}
+
+enum BulletinTemplateStatus {
+  DRAFT
+  ACTIVE
+  INACTIVE
+}
