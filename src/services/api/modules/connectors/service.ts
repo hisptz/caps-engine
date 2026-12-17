@@ -2,7 +2,11 @@ import { ConnectorRunStatus, Prisma } from "@db/client";
 import { apiDb } from "@/services/api/utils/db.ts";
 import { badRequest, conflict, notFound } from "@/shared/api/errors.ts";
 import { ApiErrorCode } from "@/shared/api/errorCodes.ts";
-import type { ConnectorEdge } from "@/shared/pipeline/connectors.ts";
+import {
+  connectorStartIds,
+  groupMembersSelect,
+  type ConnectorEdge,
+} from "@/shared/pipeline/connectors.ts";
 import { findPipelineLoop } from "@/services/api/utils/pipeline/graph.ts";
 import type {
   CreateConnectorBody,
@@ -17,10 +21,20 @@ function isPrismaNotFound(err: unknown): boolean {
 
 const pipelineRef = { select: { id: true, name: true, isActive: true } } as const;
 
+const groupRef = {
+  select: {
+    id: true,
+    name: true,
+    members: { select: { pipeline: pipelineRef } },
+  },
+} as const;
+
 const connectorInclude = {
   sourcePipeline: pipelineRef,
   targetPipeline: pipelineRef,
   otherwisePipeline: pipelineRef,
+  targetGroup: groupRef,
+  otherwiseGroup: groupRef,
   _count: { select: { runs: true } },
   // The latest decision, so a list can show whether the connector last started its target
   runs: {
@@ -39,46 +53,50 @@ const connectorInclude = {
   },
 } as const;
 
-/** Every pipeline a connector can start, for the loop check. */
-function connectorEdges(connector: {
-  sourcePipelineId: string;
-  targetPipelineId: string;
+/** Where a connector goes: one pipeline or group for "yes", at most one for "no". */
+type ConnectorPathIds = {
+  targetPipelineId: string | null;
+  targetGroupId: string | null;
   otherwisePipelineId: string | null;
-}): ConnectorEdge[] {
-  const targets = [connector.targetPipelineId, connector.otherwisePipelineId];
-  return targets
-    .filter((target): target is string => Boolean(target))
-    .map((targetPipelineId) => ({
-      sourcePipelineId: connector.sourcePipelineId,
-      targetPipelineId,
-    }));
-}
+  otherwiseGroupId: string | null;
+};
 
-/** An otherwise pipeline is a second, different target, and only makes sense behind a rule. */
-function assertOtherwiseValid(connector: {
-  targetPipelineId: string;
-  otherwisePipelineId: string | null;
-  condition: unknown;
-}) {
-  if (!connector.otherwisePipelineId) return;
-  if (connector.otherwisePipelineId === connector.targetPipelineId) {
+/** Paths must be unambiguous, and a "no" path needs a rule or check to decide on. */
+function assertPathsValid(paths: ConnectorPathIds & { condition: unknown; check: unknown }) {
+  if (Boolean(paths.targetPipelineId) === Boolean(paths.targetGroupId)) {
+    throw badRequest(
+      "A connector starts either one pipeline or one parallel group",
+      ApiErrorCode.CONNECTOR_TARGET_INVALID
+    );
+  }
+  if (paths.otherwisePipelineId && paths.otherwiseGroupId) {
+    throw badRequest(
+      "The otherwise path starts either one pipeline or one parallel group",
+      ApiErrorCode.CONNECTOR_OTHERWISE_INVALID
+    );
+  }
+  if (!paths.otherwisePipelineId && !paths.otherwiseGroupId) return;
+  if (
+    (paths.otherwisePipelineId && paths.otherwisePipelineId === paths.targetPipelineId) ||
+    (paths.otherwiseGroupId && paths.otherwiseGroupId === paths.targetGroupId)
+  ) {
     throw badRequest(
       "The otherwise pipeline must differ from the target pipeline",
       ApiErrorCode.CONNECTOR_OTHERWISE_INVALID
     );
   }
-  if (connector.condition === null || connector.condition === undefined) {
+  const hasRule = paths.condition !== null && paths.condition !== undefined;
+  const hasCheck = paths.check !== null && paths.check !== undefined;
+  if (!hasRule && !hasCheck) {
     throw badRequest(
-      "An otherwise pipeline needs a condition; without one the target always starts",
+      "An otherwise pipeline needs a condition or a check; without one the target always starts",
       ApiErrorCode.CONNECTOR_OTHERWISE_INVALID
     );
   }
 }
 
-/** A null rule is stored as SQL NULL; undefined leaves the column untouched. */
-function toConditionInput(
-  condition: unknown
-): Prisma.InputJsonValue | typeof Prisma.DbNull | undefined {
+/** A null rule or check is stored as SQL NULL; undefined leaves the column untouched. */
+function toJsonInput(condition: unknown): Prisma.InputJsonValue | typeof Prisma.DbNull | undefined {
   if (condition === undefined) return undefined;
   if (condition === null) return Prisma.DbNull;
   return condition as Prisma.InputJsonValue;
@@ -93,6 +111,8 @@ export class ConnectorService {
               { sourcePipelineId: query.pipelineId },
               { targetPipelineId: query.pipelineId },
               { otherwisePipelineId: query.pipelineId },
+              { targetGroup: { members: { some: { pipelineId: query.pipelineId } } } },
+              { otherwiseGroup: { members: { some: { pipelineId: query.pipelineId } } } },
             ],
           }
         : undefined,
@@ -113,25 +133,16 @@ export class ConnectorService {
   }
 
   async createConnector(body: CreateConnectorBody) {
-    const otherwisePipelineId = body.otherwisePipelineId ?? null;
-    assertOtherwiseValid({
-      targetPipelineId: body.targetPipelineId,
-      otherwisePipelineId,
-      condition: body.condition,
-    });
-    await this.assertPipelinesExist([
-      body.sourcePipelineId,
-      body.targetPipelineId,
-      ...(otherwisePipelineId ? [otherwisePipelineId] : []),
-    ]);
+    const paths: ConnectorPathIds = {
+      targetPipelineId: body.targetPipelineId ?? null,
+      targetGroupId: body.targetGroupId ?? null,
+      otherwisePipelineId: body.otherwisePipelineId ?? null,
+      otherwiseGroupId: body.otherwiseGroupId ?? null,
+    };
+    assertPathsValid({ ...paths, condition: body.condition, check: body.check });
+    const edges = await this.resolveEdges(body.sourcePipelineId, paths);
     if (body.isActive) {
-      await this.assertNoCycle(
-        connectorEdges({
-          sourcePipelineId: body.sourcePipelineId,
-          targetPipelineId: body.targetPipelineId,
-          otherwisePipelineId,
-        })
-      );
+      await this.assertNoCycle(edges);
     }
 
     return apiDb.pipelineConnector.create({
@@ -139,10 +150,11 @@ export class ConnectorService {
         name: body.name,
         description: body.description,
         sourcePipelineId: body.sourcePipelineId,
-        targetPipelineId: body.targetPipelineId,
-        otherwisePipelineId,
+        ...paths,
         on: body.on,
-        condition: toConditionInput(body.condition),
+        condition: toJsonInput(body.condition),
+        check: toJsonInput(body.check),
+        onCheckError: body.onCheckError,
         inputMapping: body.inputMapping,
         delayMinutes: body.delayMinutes,
         isActive: body.isActive,
@@ -153,38 +165,43 @@ export class ConnectorService {
 
   async updateConnector(id: string, body: UpdateConnectorBody) {
     const existing = await this.getConnector(id);
-    const targetPipelineId = body.targetPipelineId ?? existing.targetPipelineId;
-    const otherwisePipelineId =
-      body.otherwisePipelineId === undefined
-        ? existing.otherwisePipelineId
-        : body.otherwisePipelineId;
+    const pick = <K extends keyof ConnectorPathIds>(key: K) =>
+      body[key] === undefined ? existing[key] : body[key];
+    // Choosing a pipeline clears the group on that path, and the other way round
+    const target =
+      body.targetPipelineId || body.targetGroupId
+        ? {
+            targetPipelineId: body.targetPipelineId ?? null,
+            targetGroupId: body.targetGroupId ?? null,
+          }
+        : { targetPipelineId: pick("targetPipelineId"), targetGroupId: pick("targetGroupId") };
+    const otherwise =
+      body.otherwisePipelineId || body.otherwiseGroupId
+        ? {
+            otherwisePipelineId: body.otherwisePipelineId ?? null,
+            otherwiseGroupId: body.otherwiseGroupId ?? null,
+          }
+        : {
+            otherwisePipelineId: pick("otherwisePipelineId"),
+            otherwiseGroupId: pick("otherwiseGroupId"),
+          };
+    const paths: ConnectorPathIds = { ...target, ...otherwise };
     const isActive = body.isActive ?? existing.isActive;
-    assertOtherwiseValid({
-      targetPipelineId,
-      otherwisePipelineId,
+    assertPathsValid({
+      ...paths,
       condition: body.condition === undefined ? existing.condition : body.condition,
+      check: body.check === undefined ? existing.check : body.check,
     });
 
-    const newPipelineIds = [body.targetPipelineId, body.otherwisePipelineId].filter(
-      (pipelineId): pipelineId is string => typeof pipelineId === "string"
-    );
-    if (newPipelineIds.length > 0) {
-      await this.assertPipelinesExist(newPipelineIds);
-    }
+    const edges = await this.resolveEdges(existing.sourcePipelineId, paths);
     // Re-check only when the graph of active connectors actually changes
     const graphChanges =
-      targetPipelineId !== existing.targetPipelineId ||
-      otherwisePipelineId !== existing.otherwisePipelineId ||
+      (Object.keys(paths) as (keyof ConnectorPathIds)[]).some(
+        (key) => paths[key] !== existing[key]
+      ) ||
       (isActive && !existing.isActive);
     if (isActive && graphChanges) {
-      await this.assertNoCycle(
-        connectorEdges({
-          sourcePipelineId: existing.sourcePipelineId,
-          targetPipelineId,
-          otherwisePipelineId,
-        }),
-        id
-      );
+      await this.assertNoCycle(edges, id);
     }
 
     try {
@@ -193,10 +210,11 @@ export class ConnectorService {
         data: {
           name: body.name,
           description: body.description,
-          targetPipelineId: body.targetPipelineId,
-          otherwisePipelineId: body.otherwisePipelineId,
+          ...paths,
           on: body.on,
-          condition: toConditionInput(body.condition),
+          condition: toJsonInput(body.condition),
+          check: toJsonInput(body.check),
+          onCheckError: body.onCheckError,
           inputMapping: body.inputMapping,
           delayMinutes: body.delayMinutes,
           isActive: body.isActive,
@@ -270,6 +288,48 @@ export class ConnectorService {
       );
     }
     return { connectorRunId: id, status: ConnectorRunStatus.CANCELLED };
+  }
+
+  private async resolveEdges(
+    sourcePipelineId: string,
+    paths: ConnectorPathIds
+  ): Promise<ConnectorEdge[]> {
+    await this.assertPipelinesExist(
+      [sourcePipelineId, paths.targetPipelineId, paths.otherwisePipelineId].filter(
+        (id): id is string => Boolean(id)
+      )
+    );
+    const groupIds = [paths.targetGroupId, paths.otherwiseGroupId].filter((id): id is string =>
+      Boolean(id)
+    );
+    const groups = groupIds.length
+      ? await apiDb.pipelineGroup.findMany({
+          where: { id: { in: groupIds } },
+          select: { id: true, workflowId: true, ...groupMembersSelect.select },
+        })
+      : [];
+    if (groups.length !== new Set(groupIds).size) {
+      throw notFound("Parallel group not found", ApiErrorCode.GROUP_NOT_FOUND);
+    }
+    if (groups.length > 0) {
+      const source = await apiDb.pipeline.findUnique({
+        where: { id: sourcePipelineId },
+        select: { workflowId: true },
+      });
+      if (groups.some((g) => g.workflowId !== source?.workflowId)) {
+        throw badRequest(
+          "A connector can only start a parallel group of its own workflow",
+          ApiErrorCode.CONNECTOR_TARGET_INVALID
+        );
+      }
+    }
+    const groupOf = (id: string | null) => groups.find((g) => g.id === id);
+    return connectorStartIds({
+      targetPipelineId: paths.targetPipelineId,
+      otherwisePipelineId: paths.otherwisePipelineId,
+      targetGroup: groupOf(paths.targetGroupId),
+      otherwiseGroup: groupOf(paths.otherwiseGroupId),
+    }).map((targetPipelineId) => ({ sourcePipelineId, targetPipelineId }));
   }
 
   private async assertPipelinesExist(ids: string[]) {

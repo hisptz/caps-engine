@@ -1,6 +1,11 @@
 import { PipelineExecutionStatus, Prisma, type PrismaClient } from "@db/client";
 import { ACTIVE_EXECUTION_STATUSES, startExecution } from "@/shared/pipeline/startExecution.ts";
 import { periodOverrideForStep, type RunPeriodRange } from "@/shared/pipeline/runPeriod.ts";
+import {
+  connectorStartIds,
+  groupMembersSelect,
+  type ConnectorPaths,
+} from "@/shared/pipeline/connectors.ts";
 
 // ============================================================
 // Workflows
@@ -8,11 +13,7 @@ import { periodOverrideForStep, type RunPeriodRange } from "@/shared/pipeline/ru
 // carry the run on to the other pipelines of the same workflow.
 // ============================================================
 
-export type WorkflowConnectorEdge = {
-  sourcePipelineId: string;
-  targetPipelineId: string;
-  otherwisePipelineId: string | null;
-};
+export type WorkflowConnectorEdge = ConnectorPaths & { sourcePipelineId: string };
 
 /**
  * The pipelines a workflow starts with: members that no connector from another member starts
@@ -26,8 +27,8 @@ export function findEntryPipelineIds(
   const startedByAnother = new Set<string>();
   for (const connector of connectors) {
     if (!members.has(connector.sourcePipelineId)) continue;
-    for (const target of [connector.targetPipelineId, connector.otherwisePipelineId]) {
-      if (target && target !== connector.sourcePipelineId && members.has(target)) {
+    for (const target of connectorStartIds(connector)) {
+      if (target !== connector.sourcePipelineId && members.has(target)) {
         startedByAnother.add(target);
       }
     }
@@ -166,7 +167,13 @@ export async function startWorkflow(
     const [connectors, merges] = await Promise.all([
       tx.pipelineConnector.findMany({
         where: { isActive: true, sourcePipelineId: { in: memberIds } },
-        select: { sourcePipelineId: true, targetPipelineId: true, otherwisePipelineId: true },
+        select: {
+          sourcePipelineId: true,
+          targetPipelineId: true,
+          otherwisePipelineId: true,
+          targetGroup: groupMembersSelect,
+          otherwiseGroup: groupMembersSelect,
+        },
       }),
       tx.pipelineMerge.findMany({
         where: { workflowId, isActive: true },

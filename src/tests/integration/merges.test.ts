@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import {
   MergeRunStatus,
   MergeTriggerRule,
+  MergeWaitFor,
   PipelineExecutionStatus,
   type PrismaClient,
 } from "@db/client";
@@ -77,6 +78,7 @@ async function seedMergeWorkflow(
     sourcePipelineIds: [disease.id, climate.id],
     targetPipelineId: prediction.id,
     triggerRule: merge.triggerRule ?? MergeTriggerRule.ALL_SUCCEEDED,
+    waitFor: MergeWaitFor.ALL,
     timeoutMinutes: 60,
     condition: merge.condition,
     isActive: true,
@@ -227,6 +229,7 @@ describe("merges", () => {
       name: "bad",
       workflowId: workflow.id,
       triggerRule: MergeTriggerRule.ALL_SUCCEEDED,
+      waitFor: MergeWaitFor.ALL,
       timeoutMinutes: 60,
       isActive: true,
     };

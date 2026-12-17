@@ -285,6 +285,7 @@ export async function clearExecutionData(prisma: PrismaClient): Promise<void> {
   await prisma.pipelineMerge.deleteMany();
   await prisma.connectorRun.deleteMany();
   await prisma.pipelineConnector.deleteMany();
+  await prisma.pipelineGroup.deleteMany();
   await prisma.pipelineExecution.deleteMany();
   await prisma.pipelineSchedule.deleteMany();
   await prisma.pipelineStep.deleteMany();

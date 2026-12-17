@@ -15,6 +15,7 @@ export const createWorkflowBody = z
     description: z.string().optional(),
     isActive: z.boolean().default(true),
     cronExpr: cronExprSchema.nullable().optional(),
+    startPipelinesOnce: z.boolean().optional(),
   })
   .strict();
 
@@ -24,6 +25,7 @@ export const updateWorkflowBody = z
     description: z.string().nullable().optional(),
     isActive: z.boolean().optional(),
     cronExpr: cronExprSchema.nullable().optional(),
+    startPipelinesOnce: z.boolean().optional(),
   })
   .strict();
 

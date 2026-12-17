@@ -14,6 +14,9 @@ model Workflow {
   // Standard 5-part cron expression; null = started by hand only
   cronExpr String?
 
+  // Start each pipeline at most once per workflow run, e.g. when two paths lead to it
+  startPipelinesOnce Boolean @default(false)
+
   // Set when created from a template (e.g. "climate-prediction"): the parameters it was made
   // with, and what it generated ({ pipelines: { <role>: { id, fingerprint } }, join }), so
   // "Edit setup" can update the same pipelines and notice hand edits
@@ -32,6 +35,7 @@ model Workflow {
   pipelines Pipeline[]
   runs      WorkflowRun[]
   merges    PipelineMerge[]
+  groups    PipelineGroup[]
 
   @@map("workflows")
 }

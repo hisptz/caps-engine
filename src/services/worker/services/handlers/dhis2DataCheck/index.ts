@@ -1,6 +1,5 @@
-import { chunk } from "lodash-es";
 import type { StepHandler } from "@/services/worker/types/service.ts";
-import { dhis2RestClient } from "@/shared/clients/dhis.ts";
+import { countDataValues } from "@/services/worker/services/handlers/dhis2DataCheck/utils/countValues.ts";
 import { resolveOrgUnitsWithTask } from "@/services/worker/utils/orgUnitSelection.ts";
 import { resolveDataCheckPeriods } from "@/services/worker/services/handlers/dhis2DataCheck/utils/periods.ts";
 import { dhis2DataCheckConfigSchema } from "@/services/worker/services/handlers/dhis2DataCheck/schemas/config.ts";
@@ -16,21 +15,7 @@ export type Dhis2DataCheckOutput = {
   orgUnitCount: number;
 };
 
-type DataValueRow = { dataElement: string; orgUnit: string; period: string };
-
-/** Repeat each key per value (DHIS2 reads `orgUnit=a&orgUnit=b`, not `orgUnit[]=`). */
-function query(params: Record<string, string[]>): string {
-  const search = new URLSearchParams();
-  for (const [key, values] of Object.entries(params)) {
-    for (const value of values) search.append(key, value);
-  }
-  return search.toString();
-}
-
-/** Percentage with one decimal; 0 when nothing was expected. */
-export function completenessPercent(found: number, expected: number): number {
-  return expected === 0 ? 0 : Math.round((found / expected) * 1000) / 10;
-}
+export { completenessPercent } from "@/services/worker/services/handlers/dhis2DataCheck/utils/countValues.ts";
 
 /**
  * Handler: dhis2-data-check
@@ -54,50 +39,28 @@ export const dhis2DataCheck: StepHandler = {
 
     const orgUnits = await resolveOrgUnitsWithTask(ctx, config.orgUnit);
     const periods = resolveDataCheckPeriods(config.period);
-    const wanted = {
-      dataElements: new Set(config.dataElements),
-      orgUnits: new Set(orgUnits),
-      periods: new Set(periods),
-    };
-
     const task = await ctx.tasks.startTask("count-data-values", {
       dataElements: config.dataElements.length,
       orgUnits: orgUnits.length,
       periods,
     });
 
-    // One entry per data element, org unit and period that has a value (any category option)
-    const present = new Set<string>();
+    let count;
     try {
-      for (const orgUnitChunk of chunk(orgUnits, config.chunkOrgUnits)) {
-        const { data } = await dhis2RestClient.get<{ dataValues?: DataValueRow[] }>(
-          `/dataValueSets?${query({
-            dataElement: config.dataElements,
-            orgUnit: orgUnitChunk,
-            period: periods,
-          })}`
-        );
-        for (const value of data.dataValues ?? []) {
-          if (
-            wanted.dataElements.has(value.dataElement) &&
-            wanted.orgUnits.has(value.orgUnit) &&
-            wanted.periods.has(value.period)
-          ) {
-            present.add(`${value.dataElement}|${value.orgUnit}|${value.period}`);
-          }
-        }
-      }
+      count = await countDataValues({
+        dataElements: config.dataElements,
+        orgUnits,
+        periods,
+        chunkOrgUnits: config.chunkOrgUnits,
+      });
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err));
       await task.fail(error);
       throw error;
     }
 
-    const expected = config.dataElements.length * orgUnits.length * periods.length;
     const result: Dhis2DataCheckOutput = {
-      found: present.size,
-      expected,
-      completeness: completenessPercent(present.size, expected),
+      ...count,
       periods,
       orgUnitCount: orgUnits.length,
     };

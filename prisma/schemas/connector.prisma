@@ -11,15 +11,23 @@ model PipelineConnector {
   description String?
 
   sourcePipelineId    String  @db.Uuid
-  targetPipelineId    String  @db.Uuid
-  // Started instead of the target when the rule is not met; null = start nothing
+  // What it starts: one pipeline, or a parallel group (exactly one of the two)
+  targetPipelineId    String? @db.Uuid
+  targetGroupId       String? @db.Uuid
+  // Started instead of the target when the rule is not met; both null = start nothing
   otherwisePipelineId String? @db.Uuid
+  otherwiseGroupId    String? @db.Uuid
 
   // Which source outcome creates a connector run
   on ConnectorTriggerOn @default(COMPLETED)
 
   // JSONLogic rule evaluated against { context, status } of the source execution; null = always
   condition Json?
+
+  // A question answered when the connector runs, e.g. { type: "dhis2Data", … }: met = target,
+  // not met = otherwise. With a condition too, both must hold. null = no check.
+  check        Json?
+  onCheckError ConnectorCheckErrorPolicy @default(OTHERWISE)
 
   // Target context key -> dot path into the source execution's context
   inputMapping Json @default("{}")
@@ -34,13 +42,18 @@ model PipelineConnector {
 
   sourcePipeline    Pipeline       @relation("ConnectorSource", fields: [sourcePipelineId], references: [id], onDelete: Cascade)
   // Restrict: a pipeline another pipeline's connector starts cannot be deleted until the connector is removed
-  targetPipeline    Pipeline       @relation("ConnectorTarget", fields: [targetPipelineId], references: [id], onDelete: Restrict)
+  targetPipeline    Pipeline?      @relation("ConnectorTarget", fields: [targetPipelineId], references: [id], onDelete: Restrict)
   otherwisePipeline Pipeline?      @relation("ConnectorOtherwise", fields: [otherwisePipelineId], references: [id], onDelete: Restrict)
+  // Restrict: a group a connector starts cannot be deleted until the connector is changed
+  targetGroup       PipelineGroup? @relation("ConnectorTargetGroup", fields: [targetGroupId], references: [id], onDelete: Restrict)
+  otherwiseGroup    PipelineGroup? @relation("ConnectorOtherwiseGroup", fields: [otherwiseGroupId], references: [id], onDelete: Restrict)
   runs              ConnectorRun[]
 
   @@index([sourcePipelineId])
   @@index([targetPipelineId])
   @@index([otherwisePipelineId])
+  @@index([targetGroupId])
+  @@index([otherwiseGroupId])
   @@map("pipeline_connectors")
 }
 
@@ -48,9 +61,11 @@ model ConnectorRun {
   id          String @id @default(uuid()) @db.Uuid
   connectorId String @db.Uuid
 
-  sourceExecutionId String  @db.Uuid
+  sourceExecutionId   String   @db.Uuid
   // Set once the connector fires; the execution it started
-  targetExecutionId String? @unique @db.Uuid
+  targetExecutionId   String?  @unique @db.Uuid
+  // When it started a parallel group: every execution it started
+  startedExecutionIds String[] @default([]) @db.Uuid
 
   status ConnectorRunStatus @default(WAITING)
 
@@ -67,6 +82,9 @@ model ConnectorRun {
   // Why the run ended where it did (rule not met, target skipped, chain too deep, …)
   reason String?
 
+  // What the connector's check found: { found, expected, completeness, met } or { error }
+  checkResult Json?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -79,4 +97,40 @@ model ConnectorRun {
   @@index([status, checkAt])
   @@index([sourceExecutionId])
   @@map("connector_runs")
+}
+
+// ============================================================
+// PARALLEL GROUPS
+// Several pipelines of a workflow a connector starts at once. To continue once they all
+// finish, a merge waits for them.
+// ============================================================
+
+model PipelineGroup {
+  id          String  @id @default(uuid()) @db.Uuid
+  name        String
+  description String?
+  workflowId  String  @db.Uuid
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workflow            Workflow              @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  members             PipelineGroupMember[]
+  targetConnectors    PipelineConnector[]   @relation("ConnectorTargetGroup")
+  otherwiseConnectors PipelineConnector[]   @relation("ConnectorOtherwiseGroup")
+
+  @@unique([workflowId, name])
+  @@map("pipeline_groups")
+}
+
+model PipelineGroupMember {
+  groupId    String @db.Uuid
+  pipelineId String @db.Uuid
+
+  group    PipelineGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  pipeline Pipeline      @relation("GroupMembers", fields: [pipelineId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, pipelineId])
+  @@index([pipelineId])
+  @@map("pipeline_group_members")
 }

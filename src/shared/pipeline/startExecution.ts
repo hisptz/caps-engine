@@ -37,7 +37,10 @@ export async function startExecution(
   pipelineId: string,
   opts: StartExecutionOptions
 ): Promise<StartExecutionResult> {
-  const pipeline = await tx.pipeline.findUnique({ where: { id: pipelineId } });
+  const pipeline = await tx.pipeline.findUnique({
+    where: { id: pipelineId },
+    include: { workflow: { select: { startPipelinesOnce: true } } },
+  });
 
   if (!pipeline) {
     throw new Error(`Pipeline not found: ${pipelineId}`);
@@ -45,6 +48,27 @@ export async function startExecution(
 
   if (!pipeline.isActive) {
     return { executionId: "", skipped: true, skipReason: "Pipeline is inactive" };
+  }
+
+  // The start belongs to the workflow run only when the pipeline is in that workflow
+  const workflowRunId =
+    opts.workflowRun && pipeline.workflowId === opts.workflowRun.workflowId
+      ? opts.workflowRun.id
+      : null;
+
+  // Two paths reaching the same pipeline start it once when the workflow asks for that
+  if (workflowRunId && pipeline.workflow?.startPipelinesOnce) {
+    const earlier = await tx.pipelineExecution.findFirst({
+      where: { pipelineId, workflowRunId },
+      select: { id: true },
+    });
+    if (earlier) {
+      return {
+        executionId: "",
+        skipped: true,
+        skipReason: `Already started in this workflow run (execution ${earlier.id})`,
+      };
+    }
   }
 
   const activeExecution = await tx.pipelineExecution.findFirst({
@@ -90,10 +114,7 @@ export async function startExecution(
       status: PipelineExecutionStatus.PENDING,
       triggeredBy: opts.triggeredBy,
       chainDepth: opts.chainDepth ?? 0,
-      workflowRunId:
-        opts.workflowRun && pipeline.workflowId === opts.workflowRun.workflowId
-          ? opts.workflowRun.id
-          : null,
+      workflowRunId,
       context: mergedContext as InputJsonValue,
     },
   });
