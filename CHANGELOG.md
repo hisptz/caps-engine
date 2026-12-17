@@ -1,3 +1,9 @@
+## [3.5.2](https://github.com/hisptz/caps-engine/compare/v3.5.1...v3.5.2) (2026-12-17)
+
+### Bug Fixes
+
+- enhance connector and merge functionalities with group support ([cb3adf1](https://github.com/hisptz/caps-engine/commit/cb3adf1f95a3422bffd83d4769f545f16443d473))
+
 ## [3.5.1](https://github.com/hisptz/caps-engine/compare/v3.5.0...v3.5.1) (2026-12-12)
 
 ### Bug Fixes
