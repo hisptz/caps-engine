@@ -1,4 +1,9 @@
-import { MergeTriggerRule, PipelineExecutionStatus } from "@db/client";
+import {
+  ConnectorTriggerOn,
+  MergeTriggerRule,
+  MergeWaitFor,
+  PipelineExecutionStatus,
+} from "@db/client";
 import { QUEUES } from "@/services/worker/constants/monitor.ts";
 import { enqueueOutboxMessage, type OutboxTx } from "@/shared/pipeline/outbox.ts";
 import { STEP_OUTPUTS_KEY } from "@/shared/pipeline/stepOutputs.ts";
@@ -40,7 +45,11 @@ export async function recordMergeArrivals(
       workflow: { runs: { some: { id: args.workflowRunId } } },
       sources: { some: { pipelineId: args.pipelineId } },
     },
-    select: { id: true, timeoutMinutes: true },
+    select: {
+      id: true,
+      timeoutMinutes: true,
+      sources: { where: { pipelineId: args.pipelineId }, select: { delayMinutes: true } },
+    },
   });
 
   const runIds: string[] = [];
@@ -55,6 +64,10 @@ export async function recordMergeArrivals(
       select: { id: true, deadlineAt: true },
     });
 
+    // The source counts once its own delay is up
+    const delayMinutes = merge.sources[0]?.delayMinutes ?? 0;
+    const countsAt = new Date(args.now.getTime() + delayMinutes * MINUTE_MS);
+
     // A source finishing again (e.g. after a retry) replaces its earlier arrival
     await tx.mergeArrival.upsert({
       where: { mergeRunId_pipelineId: { mergeRunId: run.id, pipelineId: args.pipelineId } },
@@ -63,8 +76,9 @@ export async function recordMergeArrivals(
         pipelineId: args.pipelineId,
         executionId: args.executionId,
         status: args.status,
+        countsAt,
       },
-      update: { executionId: args.executionId, status: args.status },
+      update: { executionId: args.executionId, status: args.status, countsAt },
     });
 
     if (opened.count > 0) {
@@ -76,6 +90,8 @@ export async function recordMergeArrivals(
     }
     await enqueueOutboxMessage(tx, {
       destination: QUEUES.PIPELINE_CONNECTORS,
+      // A delayed source is decided on when it starts to count
+      ...(delayMinutes > 0 ? { availableAt: countsAt } : {}),
       payload: { mergeRunId: run.id } satisfies MergeJobMessage,
     });
     runIds.push(run.id);
@@ -83,51 +99,128 @@ export async function recordMergeArrivals(
   return runIds;
 }
 
-export type MergeArrivalState = { pipelineId: string; status: PipelineExecutionStatus };
+export type MergeArrivalState = {
+  pipelineId: string;
+  status: PipelineExecutionStatus;
+  /** Before this the arrival does not count yet (the source's delay); absent = counts now */
+  countsAt?: Date;
+};
+
+export type MergeSourceState = {
+  pipelineId: string;
+  name: string;
+  /** Which outcome counts; null/absent = follow the merge's trigger rule */
+  on?: ConnectorTriggerOn | null;
+};
 
 export type MergeDecision =
   | { kind: "wait" }
   | { kind: "fail"; reason: string }
   | { kind: "time_out"; reason: string }
-  /** Every source is in; evaluate the rule with this overall status */
-  | { kind: "ready"; status: PipelineExecutionStatus };
+  /** Enough sources count; evaluate the rule with this overall status */
+  | { kind: "ready"; status: PipelineExecutionStatus; pipelineIds: string[] };
+
+/** The outcome a source must have to count. */
+export function sourceOutcome(
+  source: Pick<MergeSourceState, "on">,
+  triggerRule: MergeTriggerRule
+): ConnectorTriggerOn {
+  if (source.on) return source.on;
+  return triggerRule === MergeTriggerRule.ALL_SUCCEEDED
+    ? ConnectorTriggerOn.COMPLETED
+    : ConnectorTriggerOn.FINISHED;
+}
+
+function outcomeMatches(on: ConnectorTriggerOn, status: PipelineExecutionStatus): boolean {
+  switch (on) {
+    case ConnectorTriggerOn.COMPLETED:
+      return status === PipelineExecutionStatus.COMPLETED;
+    case ConnectorTriggerOn.FAILED:
+      return status === PipelineExecutionStatus.FAILED;
+    case ConnectorTriggerOn.FINISHED:
+      return true;
+  }
+}
 
 /**
- * What a merge run should do now. ALL_SUCCEEDED fails as soon as a source fails; otherwise it
- * waits for every source until the deadline.
+ * What a merge run should do now.
+ *
+ * Each source counts once it finished with its chosen outcome and its delay is up. A source that
+ * finished with another outcome can never count in this run.
+ * - ALL: ready once every source counts; fails as soon as one cannot; times out at the deadline.
+ * - ANY: ready with the first source that counts; fails once none can; times out at the deadline.
  */
 export function decideMerge(args: {
   triggerRule: MergeTriggerRule;
-  sources: { pipelineId: string; name: string }[];
+  waitFor?: MergeWaitFor;
+  sources: MergeSourceState[];
   arrivals: MergeArrivalState[];
   deadlineAt: Date;
   now: Date;
 }): MergeDecision {
-  const arrived = new Map(args.arrivals.map((a) => [a.pipelineId, a.status]));
-  const nameOf = (id: string) => args.sources.find((s) => s.pipelineId === id)?.name ?? id;
-  const failed = args.sources
-    .filter((s) => arrived.get(s.pipelineId) === PipelineExecutionStatus.FAILED)
-    .map((s) => s.name);
+  const arrived = new Map(args.arrivals.map((a) => [a.pipelineId, a]));
+  const counting: string[] = [];
+  const cannot: { name: string; on: ConnectorTriggerOn }[] = [];
+  const pending: string[] = [];
+  let anyFailed = false;
 
-  if (args.triggerRule === MergeTriggerRule.ALL_SUCCEEDED && failed.length > 0) {
-    return { kind: "fail", reason: `Did not succeed: ${failed.join(", ")}` };
+  for (const source of args.sources) {
+    const arrival = arrived.get(source.pipelineId);
+    const on = sourceOutcome(source, args.triggerRule);
+    if (!arrival) {
+      pending.push(source.name);
+      continue;
+    }
+    if (!outcomeMatches(on, arrival.status)) {
+      cannot.push({ name: source.name, on });
+      continue;
+    }
+    if (arrival.countsAt && arrival.countsAt > args.now) {
+      pending.push(source.name);
+      continue;
+    }
+    counting.push(source.pipelineId);
+    if (arrival.status === PipelineExecutionStatus.FAILED) anyFailed = true;
   }
 
-  const missing = args.sources.filter((s) => !arrived.has(s.pipelineId));
-  if (missing.length > 0) {
+  const describeCannot = () => {
+    const didNotSucceed = cannot.filter((c) => c.on === ConnectorTriggerOn.COMPLETED);
+    const didNotFail = cannot.filter((c) => c.on === ConnectorTriggerOn.FAILED);
+    return [
+      didNotSucceed.length > 0
+        ? `Did not succeed: ${didNotSucceed.map((c) => c.name).join(", ")}`
+        : null,
+      didNotFail.length > 0 ? `Did not fail: ${didNotFail.map((c) => c.name).join(", ")}` : null,
+    ]
+      .filter(Boolean)
+      .join("; ");
+  };
+  const status = anyFailed ? PipelineExecutionStatus.FAILED : PipelineExecutionStatus.COMPLETED;
+
+  if ((args.waitFor ?? MergeWaitFor.ALL) === MergeWaitFor.ANY) {
+    const first = counting[0];
+    if (first) {
+      return { kind: "ready", status: arrived.get(first)!.status, pipelineIds: [first] };
+    }
+    if (cannot.length === args.sources.length) {
+      return { kind: "fail", reason: `None finished as chosen. ${describeCannot()}` };
+    }
     if (args.now >= args.deadlineAt) {
-      return {
-        kind: "time_out",
-        reason: `Did not finish in time: ${missing.map((s) => nameOf(s.pipelineId)).join(", ")}`,
-      };
+      return { kind: "time_out", reason: `None finished in time: ${pending.join(", ")}` };
     }
     return { kind: "wait" };
   }
 
-  return {
-    kind: "ready",
-    status: failed.length > 0 ? PipelineExecutionStatus.FAILED : PipelineExecutionStatus.COMPLETED,
-  };
+  if (cannot.length > 0) {
+    return { kind: "fail", reason: describeCannot() };
+  }
+  if (pending.length > 0) {
+    if (args.now >= args.deadlineAt) {
+      return { kind: "time_out", reason: `Did not finish in time: ${pending.join(", ")}` };
+    }
+    return { kind: "wait" };
+  }
+  return { kind: "ready", status, pipelineIds: counting };
 }
 
 /**

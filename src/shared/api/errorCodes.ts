@@ -14,6 +14,10 @@ export const ApiErrorCode = {
   CONNECTOR_CREATES_CYCLE: "connector_creates_cycle",
   CONNECTOR_RULE_INVALID: "connector_rule_invalid",
   CONNECTOR_OTHERWISE_INVALID: "connector_otherwise_invalid",
+  CONNECTOR_TARGET_INVALID: "connector_target_invalid",
+  GROUP_NOT_FOUND: "group_not_found",
+  GROUP_INVALID: "group_invalid",
+  GROUP_IN_USE: "group_in_use",
   CONNECTOR_RUN_NOT_FOUND: "connector_run_not_found",
   CONNECTOR_RUN_INVALID_STATE: "connector_run_invalid_state",
 

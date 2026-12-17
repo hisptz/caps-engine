@@ -51,7 +51,12 @@ export class MergeEvaluator {
 
     const decision = decideMerge({
       triggerRule: merge.triggerRule,
-      sources: merge.sources.map((s) => ({ pipelineId: s.pipelineId, name: s.pipeline.name })),
+      waitFor: merge.waitFor,
+      sources: merge.sources.map((s) => ({
+        pipelineId: s.pipelineId,
+        name: s.pipeline.name,
+        on: s.on,
+      })),
       arrivals: run.arrivals,
       deadlineAt: run.deadlineAt,
       now,
@@ -66,10 +71,13 @@ export class MergeEvaluator {
       return;
     }
 
+    // Only the sources that counted feed the rule and the chain depth
+    const counted = run.arrivals.filter((a) => decision.pipelineIds.includes(a.pipelineId));
+
     let matched: boolean;
     try {
       matched = ruleMatches(merge.condition, {
-        context: mergeSourceContexts(run.arrivals.map((a) => a.execution.context)),
+        context: mergeSourceContexts(counted.map((a) => a.execution.context)),
         status: decision.status,
       });
     } catch (err) {
@@ -87,7 +95,7 @@ export class MergeEvaluator {
       return;
     }
 
-    const chainDepth = Math.max(...run.arrivals.map((a) => a.execution.chainDepth)) + 1;
+    const chainDepth = Math.max(...counted.map((a) => a.execution.chainDepth)) + 1;
     if (chainDepth > MAX_CONNECTOR_CHAIN_DEPTH) {
       await this.end(
         prisma,
@@ -131,6 +139,7 @@ export class MergeEvaluator {
           executionId: result.executionId,
           level: LogLevel.INFO,
           message: `Started by connector "${merge.name}" once ${merge.sources
+            .filter((s) => decision.pipelineIds.includes(s.pipelineId))
             .map((s) => s.pipeline.name)
             .join(", ")} finished`,
           metadata: { mergeId: merge.id, mergeRunId: run.id },

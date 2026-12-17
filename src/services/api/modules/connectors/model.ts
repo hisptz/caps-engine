@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { ConnectorRunStatus, ConnectorTriggerOn } from "@db/client";
+import { ConnectorCheckErrorPolicy, ConnectorRunStatus, ConnectorTriggerOn } from "@db/client";
+import { connectorCheckSchema } from "@/shared/pipeline/connectorCheck.ts";
 import { validateRule } from "@/shared/pipeline/rules.ts";
 import { validateTargetPath } from "@/shared/pipeline/connectors.ts";
 
@@ -42,10 +43,16 @@ export const createConnectorBody = z
     name: z.string().min(1).max(255),
     description: z.string().optional(),
     sourcePipelineId: z.uuid("Invalid source pipeline ID"),
-    targetPipelineId: z.uuid("Invalid target pipeline ID"),
+    /** What it starts: a pipeline or a parallel group, exactly one */
+    targetPipelineId: z.uuid("Invalid target pipeline ID").nullable().optional(),
+    targetGroupId: z.uuid("Invalid target group ID").nullable().optional(),
     otherwisePipelineId: z.uuid("Invalid otherwise pipeline ID").nullable().optional(),
+    otherwiseGroupId: z.uuid("Invalid otherwise group ID").nullable().optional(),
     on: z.enum(ConnectorTriggerOn).default(ConnectorTriggerOn.COMPLETED),
     condition: conditionSchema.optional(),
+    /** Asked when the connector runs, e.g. whether data is in DHIS2; null = no check */
+    check: connectorCheckSchema.nullable().optional(),
+    onCheckError: z.enum(ConnectorCheckErrorPolicy).default(ConnectorCheckErrorPolicy.OTHERWISE),
     inputMapping: inputMappingSchema.default({}),
     delayMinutes: z.number().int().min(0).max(MAX_CONNECTOR_DELAY_MINUTES).default(0),
     isActive: z.boolean().default(true),
@@ -56,10 +63,14 @@ export const updateConnectorBody = z
   .object({
     name: z.string().min(1).max(255).optional(),
     description: z.string().nullable().optional(),
-    targetPipelineId: z.uuid("Invalid target pipeline ID").optional(),
+    targetPipelineId: z.uuid("Invalid target pipeline ID").nullable().optional(),
+    targetGroupId: z.uuid("Invalid target group ID").nullable().optional(),
     otherwisePipelineId: z.uuid("Invalid otherwise pipeline ID").nullable().optional(),
+    otherwiseGroupId: z.uuid("Invalid otherwise group ID").nullable().optional(),
     on: z.enum(ConnectorTriggerOn).optional(),
     condition: conditionSchema.optional(),
+    check: connectorCheckSchema.nullable().optional(),
+    onCheckError: z.enum(ConnectorCheckErrorPolicy).optional(),
     inputMapping: inputMappingSchema.optional(),
     delayMinutes: z.number().int().min(0).max(MAX_CONNECTOR_DELAY_MINUTES).optional(),
     isActive: z.boolean().optional(),

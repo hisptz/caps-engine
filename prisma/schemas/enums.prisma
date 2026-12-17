@@ -87,6 +87,18 @@ enum MergeTriggerRule {
   ALL_DONE
 }
 
+enum MergeWaitFor {
+  ALL
+  ANY
+}
+
+// What a connector does when its check (e.g. data in DHIS2) cannot run
+enum ConnectorCheckErrorPolicy {
+  OTHERWISE
+  TARGET
+  FAIL
+}
+
 enum MergeRunStatus {
   WAITING
   FIRED

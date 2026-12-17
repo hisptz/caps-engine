@@ -35,6 +35,14 @@ const duplicateName = () =>
 
 const pipelineRef = { select: { id: true, name: true, isActive: true } } as const;
 
+const groupRef = {
+  select: {
+    id: true,
+    name: true,
+    members: { select: { pipelineId: true, pipeline: pipelineRef } },
+  },
+} as const;
+
 /** When the schedule fires next; null for a workflow started by hand only. */
 export function nextRunAt(cronExpr: string | null | undefined): Date | null {
   if (!cronExpr) return null;
@@ -94,7 +102,14 @@ export class WorkflowService {
         sourcePipeline: pipelineRef,
         targetPipeline: pipelineRef,
         otherwisePipeline: pipelineRef,
+        targetGroup: groupRef,
+        otherwiseGroup: groupRef,
       },
+    });
+    const groups = await apiDb.pipelineGroup.findMany({
+      where: { workflowId: id },
+      orderBy: { createdAt: "asc" },
+      include: { members: groupRef.select.members },
     });
     const merges = await apiDb.pipelineMerge.findMany({
       where: { workflowId: id },
@@ -109,7 +124,7 @@ export class WorkflowService {
       ...mergeEdges(merges.filter((m) => m.isActive)),
     ]);
 
-    return { ...workflow, connectors, merges, entryPipelineIds };
+    return { ...workflow, connectors, merges, groups, entryPipelineIds };
   }
 
   async createWorkflow(body: CreateWorkflowBody) {
@@ -192,6 +207,16 @@ export class WorkflowService {
       throw conflict(
         `Pipeline is used by the connector "${usedBy.name}"; change or delete that connector first`,
         ApiErrorCode.PIPELINE_IN_MERGE
+      );
+    }
+    const group = await apiDb.pipelineGroup.findFirst({
+      where: { workflowId: id, members: { some: { pipelineId } } },
+      select: { name: true },
+    });
+    if (group) {
+      throw conflict(
+        `Pipeline is in the parallel group "${group.name}"; take it out of that group first`,
+        ApiErrorCode.GROUP_IN_USE
       );
     }
     const removed = await apiDb.pipeline.updateMany({
@@ -287,7 +312,14 @@ export class WorkflowService {
         id: true,
         checkAt: true,
         sourceExecutionId: true,
-        connector: { select: { id: true, name: true, targetPipeline: { select: { name: true } } } },
+        connector: {
+          select: {
+            id: true,
+            name: true,
+            targetPipeline: { select: { name: true } },
+            targetGroup: { select: { name: true } },
+          },
+        },
       },
     });
     const mergeRuns = await apiDb.mergeRun.findMany({

@@ -1,8 +1,14 @@
 import type { PrismaClient } from "@db/client";
-import { findConnectorCycle, type ConnectorEdge } from "@/shared/pipeline/connectors.ts";
+import {
+  connectorStartIds,
+  findConnectorCycle,
+  groupMembersSelect,
+  type ConnectorEdge,
+} from "@/shared/pipeline/connectors.ts";
 
 /**
- * Every "this pipeline can start that one" edge from active connectors (target and otherwise)
+ * Every "this pipeline can start that one" edge from active connectors (target and otherwise,
+ * each group expanded to its members)
  * and active merges (each source to the target), leaving out the one being edited.
  */
 export async function activePipelineEdges(
@@ -15,7 +21,13 @@ export async function activePipelineEdges(
         isActive: true,
         ...(exclude.connectorId ? { id: { not: exclude.connectorId } } : {}),
       },
-      select: { sourcePipelineId: true, targetPipelineId: true, otherwisePipelineId: true },
+      select: {
+        sourcePipelineId: true,
+        targetPipelineId: true,
+        otherwisePipelineId: true,
+        targetGroup: groupMembersSelect,
+        otherwiseGroup: groupMembersSelect,
+      },
     }),
     db.pipelineMerge.findMany({
       where: { isActive: true, ...(exclude.mergeId ? { id: { not: exclude.mergeId } } : {}) },
@@ -24,9 +36,10 @@ export async function activePipelineEdges(
   ]);
   return [
     ...connectors.flatMap((c) =>
-      [c.targetPipelineId, c.otherwisePipelineId]
-        .filter((target): target is string => Boolean(target))
-        .map((targetPipelineId) => ({ sourcePipelineId: c.sourcePipelineId, targetPipelineId }))
+      connectorStartIds(c).map((targetPipelineId) => ({
+        sourcePipelineId: c.sourcePipelineId,
+        targetPipelineId,
+      }))
     ),
     ...merges.flatMap((m) =>
       m.sources.map((s) => ({

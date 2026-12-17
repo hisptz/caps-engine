@@ -4,6 +4,7 @@ import { findPipelineLoop } from "@/services/api/utils/pipeline/graph.ts";
 import { badRequest, conflict, notFound } from "@/shared/api/errors.ts";
 import { ApiErrorCode } from "@/shared/api/errorCodes.ts";
 import type {
+  MergeSourceInput,
   CreateMergeBody,
   ListMergeRunsQuery,
   ListMergesQuery,
@@ -45,6 +46,15 @@ const mergeInclude = {
   },
 } as const;
 
+/** The sources as given, or every id following the connector's own trigger rule. */
+function sourcesOf(body: {
+  sourcePipelineIds?: string[];
+  sources?: MergeSourceInput[];
+}): MergeSourceInput[] | undefined {
+  if (body.sources) return body.sources;
+  return body.sourcePipelineIds?.map((pipelineId) => ({ pipelineId, on: null, delayMinutes: 0 }));
+}
+
 const mergeNotFound = () => notFound("Connector not found", ApiErrorCode.MERGE_NOT_FOUND);
 
 /** A null rule is stored as SQL NULL; undefined leaves the column untouched. */
@@ -82,9 +92,11 @@ export class MergeService {
   }
 
   async createMerge(body: CreateMergeBody) {
-    await this.assertShape(body.workflowId, body.sourcePipelineIds, body.targetPipelineId);
+    const sources = sourcesOf(body) ?? [];
+    const sourceIds = sources.map((s) => s.pipelineId);
+    await this.assertShape(body.workflowId, sourceIds, body.targetPipelineId);
     if (body.isActive) {
-      await this.assertNoLoop(body.sourcePipelineIds, body.targetPipelineId);
+      await this.assertNoLoop(sourceIds, body.targetPipelineId);
     }
     const created = await apiDb.pipelineMerge.create({
       data: {
@@ -93,10 +105,11 @@ export class MergeService {
         workflowId: body.workflowId,
         targetPipelineId: body.targetPipelineId,
         triggerRule: body.triggerRule,
+        waitFor: body.waitFor,
         timeoutMinutes: body.timeoutMinutes,
         condition: toConditionInput(body.condition),
         isActive: body.isActive,
-        sources: { create: body.sourcePipelineIds.map((pipelineId) => ({ pipelineId })) },
+        sources: { create: sources },
       },
     });
     return this.getMerge(created.id);
@@ -104,13 +117,15 @@ export class MergeService {
 
   async updateMerge(id: string, body: UpdateMergeBody) {
     const existing = await this.getMerge(id);
-    const sourceIds = body.sourcePipelineIds ?? existing.sources.map((s) => s.pipelineId);
+    const newSources = sourcesOf(body);
+    const sourceIds =
+      newSources?.map((s) => s.pipelineId) ?? existing.sources.map((s) => s.pipelineId);
     const targetId = body.targetPipelineId ?? existing.targetPipelineId;
     const isActive = body.isActive ?? existing.isActive;
 
     await this.assertShape(existing.workflowId, sourceIds, targetId);
     const graphChanges =
-      body.sourcePipelineIds !== undefined ||
+      newSources !== undefined ||
       targetId !== existing.targetPipelineId ||
       (isActive && !existing.isActive);
     if (isActive && graphChanges) {
@@ -125,15 +140,16 @@ export class MergeService {
           description: body.description,
           targetPipelineId: body.targetPipelineId,
           triggerRule: body.triggerRule,
+          waitFor: body.waitFor,
           timeoutMinutes: body.timeoutMinutes,
           condition: toConditionInput(body.condition),
           isActive: body.isActive,
         },
       });
-      if (body.sourcePipelineIds) {
+      if (newSources) {
         await tx.mergeSource.deleteMany({ where: { mergeId: id } });
         await tx.mergeSource.createMany({
-          data: body.sourcePipelineIds.map((pipelineId) => ({ mergeId: id, pipelineId })),
+          data: newSources.map((source) => ({ ...source, mergeId: id })),
         });
       }
     });
@@ -153,7 +169,13 @@ export class MergeService {
         where,
         include: {
           arrivals: {
-            select: { pipelineId: true, executionId: true, status: true, createdAt: true },
+            select: {
+              pipelineId: true,
+              executionId: true,
+              status: true,
+              countsAt: true,
+              createdAt: true,
+            },
           },
           targetExecution: { select: { id: true, status: true, createdAt: true } },
         },

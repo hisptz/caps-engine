@@ -90,3 +90,34 @@ export function findConnectorCycle(
 
   return walk(edge.targetPipelineId, [edge.sourcePipelineId, edge.targetPipelineId]);
 }
+
+type GroupRef = { members: { pipelineId: string }[] } | null | undefined;
+
+/** One path of a connector (yes or no): a pipeline, a parallel group, or nothing. */
+export type ConnectorPaths = {
+  targetPipelineId: string | null;
+  otherwisePipelineId: string | null;
+  targetGroup?: GroupRef;
+  otherwiseGroup?: GroupRef;
+};
+
+/** Prisma select for a group's members, so a connector's paths can be expanded. */
+export const groupMembersSelect = {
+  select: { members: { select: { pipelineId: true } } },
+} as const;
+
+/** The pipelines one path starts: its pipeline, or every member of its group. */
+export function pathPipelineIds(pipelineId: string | null, group: GroupRef): string[] {
+  if (pipelineId) return [pipelineId];
+  return group?.members.map((m) => m.pipelineId) ?? [];
+}
+
+/** Every pipeline a connector may start, on either path, each once. */
+export function connectorStartIds(connector: ConnectorPaths): string[] {
+  return [
+    ...new Set([
+      ...pathPipelineIds(connector.targetPipelineId, connector.targetGroup),
+      ...pathPipelineIds(connector.otherwisePipelineId, connector.otherwiseGroup),
+    ]),
+  ];
+}

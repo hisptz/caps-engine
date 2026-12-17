@@ -28,8 +28,9 @@ model Pipeline {
 
   workflow Workflow? @relation(fields: [workflowId], references: [id], onDelete: SetNull)
 
-  mergeSources MergeSource[]   @relation("MergeSources")
-  mergeTargets PipelineMerge[] @relation("MergeTarget")
+  mergeSources MergeSource[]         @relation("MergeSources")
+  groupMembers PipelineGroupMember[] @relation("GroupMembers")
+  mergeTargets PipelineMerge[]       @relation("MergeTarget")
 
   @@index([workflowId])
   @@map("pipelines")

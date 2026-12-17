@@ -14,8 +14,12 @@ model PipelineMerge {
   workflowId       String @db.Uuid
   targetPipelineId String @db.Uuid
 
-  // When to continue: every source succeeded, or every source finished whatever the result
+  // When to continue: every source succeeded, or every source finished whatever the result.
+  // A source's own `on` overrides it for that source.
   triggerRule MergeTriggerRule @default(ALL_SUCCEEDED)
+
+  // ALL: start once every source counts; ANY: start once, with the first source that counts
+  waitFor MergeWaitFor @default(ALL)
 
   // How long to wait for the last source after the first one arrives
   timeoutMinutes Int @default(1440)
@@ -42,6 +46,12 @@ model PipelineMerge {
 model MergeSource {
   mergeId    String @db.Uuid
   pipelineId String @db.Uuid
+
+  // Which outcome of this source counts; null = follow the merge's triggerRule
+  on ConnectorTriggerOn?
+
+  // Minutes after this source finishes before it counts
+  delayMinutes Int @default(0)
 
   merge    PipelineMerge @relation(fields: [mergeId], references: [id], onDelete: Cascade)
   pipeline Pipeline      @relation("MergeSources", fields: [pipelineId], references: [id], onDelete: Cascade)
@@ -88,6 +98,8 @@ model MergeArrival {
   pipelineId  String                  @db.Uuid
   executionId String                  @db.Uuid
   status      PipelineExecutionStatus
+  // Finished time plus the source's delay; before it the arrival does not count yet
+  countsAt    DateTime                @default(now())
   createdAt   DateTime                @default(now())
 
   mergeRun  MergeRun          @relation(fields: [mergeRunId], references: [id], onDelete: Cascade)
