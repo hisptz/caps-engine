@@ -35,7 +35,7 @@ export function createTestPrisma(): PrismaClient {
 // ============================================================
 
 export async function createTestRabbitmqConnection(): Promise<ChannelModel> {
-  const url = process.env["RABBITMQ_URL_TEST"] ?? "amqp://guest:guest@localhost:5672";
+  const url = process.env["RABBITMQ_URL_TEST"] ?? "amqp://caps:caps@localhost:5672/caps_test";
   return amqplib.connect(url);
 }
 

@@ -123,10 +123,10 @@ function findShapeProblems(programme: Programme): Problem[] {
   return problems;
 }
 
-async function loadLinkedTemplates(
+async function loadLinkedTemplates<L extends TemplateLink>(
   tx: Tx,
-  links: TemplateLink[]
-): Promise<{ link: TemplateLink; template: LinkedTemplate }[]> {
+  links: L[]
+): Promise<{ link: L; template: LinkedTemplate }[]> {
   const templates = await tx.bulletinTemplate.findMany({
     where: { id: { in: links.map((link) => link.templateId) } },
     select: { id: true, name: true, status: true, requires: true },

@@ -28,7 +28,7 @@ if (!process.env["DATABASE_URL"]) {
 if (injectedRmqUrl) {
   process.env["RABBITMQ_URL_TEST"] = injectedRmqUrl;
 } else if (!process.env["RABBITMQ_URL_TEST"]) {
-  process.env["RABBITMQ_URL_TEST"] = "amqp://guest:guest@localhost:5672";
+  process.env["RABBITMQ_URL_TEST"] = "amqp://caps:caps@localhost:5672/caps_test";
 }
 
 // CHAP_BASE_URL — real CHAP container in integration suite

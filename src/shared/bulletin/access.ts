@@ -36,6 +36,9 @@ export const PERMISSIONS = [
   "withdrawBulletin",
   "startCorrection",
   "retryDeliveries",
+  /** Recipient lists live in the DHIS2 data store and are shared, so the bulletin app checks this
+   * one: any of the user's programmes granting it is enough */
+  "manageRecipientLists",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -52,7 +55,13 @@ export const ROLE_PERMISSIONS: Record<ProgrammeRole, readonly Permission[]> = {
     "startCorrection",
   ],
   reviewerCertifier: ["viewProgramme", "returnBulletin", "certifyBulletin", "withdrawBulletin"],
-  programmeManager: ["viewProgramme", "editProgramme", "changeProgrammeStatus", "retryDeliveries"],
+  programmeManager: [
+    "viewProgramme",
+    "editProgramme",
+    "changeProgrammeStatus",
+    "retryDeliveries",
+    "manageRecipientLists",
+  ],
 };
 
 export const ROLE_NAMES: Record<ProgrammeRole, string> = {

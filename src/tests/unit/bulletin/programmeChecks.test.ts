@@ -5,7 +5,7 @@ import {
   findLinkProblems,
   type LinkedTemplate,
   type ProgrammeShape,
-  type TemplateLink,
+  type ActivationLink,
 } from "@/shared/bulletin/programmeChecks.ts";
 
 const filledRoles = () => {
@@ -42,7 +42,9 @@ const predictionTemplate: LinkedTemplate = {
   },
 };
 
-const link: TemplateLink = {
+const link: ActivationLink = {
+  defaultRecipientListId: "RecipList01",
+  defaultChannels: ["email"],
   templateId: "TplMonthly1",
   predictionSetupId: "12",
   orgUnitLevel: { mode: "SETUP_LEVEL" },

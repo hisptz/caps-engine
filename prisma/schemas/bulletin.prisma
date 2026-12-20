@@ -61,7 +61,6 @@ model ProgrammeTemplate {
   predictionSetupId      String?
   // { mode: "SETUP_LEVEL" } or { mode: "OFFICER_SELECTS", levels: [1, 2] }
   orgUnitLevel           Json
-  // A recipient list kept by the bulletin app
   defaultRecipientListId String?
   defaultChannels        String[]
 
@@ -131,3 +130,4 @@ model BulletinTemplateVersion {
   @@id([templateId, version])
   @@map("bulletin_template_versions")
 }
+

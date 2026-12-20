@@ -129,6 +129,8 @@ async function setUpChapProgramme() {
     setupStep: 3,
     actions,
   });
+  // A recipient list the bulletin app keeps in the DHIS2 data store; CAPS keeps its key
+  const list = { id: "NatList0001" };
   const { template } = await templates.createTemplate({
     id: "TplMonthly1",
     name: "Monthly malaria bulletin",
@@ -145,12 +147,12 @@ async function setUpChapProgramme() {
         templateId: template.id,
         predictionSetupId: "12",
         orgUnitLevel: { mode: "SETUP_LEVEL" },
-        defaultRecipientListId: "list-national",
+        defaultRecipientListId: list.id,
         defaultChannels: ["email", "dhis2"],
       },
     ],
   });
-  return { programme: step4, template };
+  return { programme: step4, template, list };
 }
 
 describe("programmes", () => {
@@ -455,5 +457,30 @@ describe("bulletin templates", () => {
       "actions",
       "footer",
     ]);
+  });
+});
+
+describe("recipients", () => {
+  it("needs a recipient list before activation", async () => {
+    const { programme, template } = await setUpChapProgramme();
+    const unlinked = await programmes.updateProgramme(programme.id, {
+      revision: programme.revision,
+      actor: admin,
+      templates: [
+        {
+          templateId: template.id,
+          predictionSetupId: "12",
+          orgUnitLevel: { mode: "SETUP_LEVEL" },
+          defaultRecipientListId: null,
+          defaultChannels: ["email"],
+        },
+      ],
+    });
+    const err = await expectApiError(
+      programmes.activateProgramme(programme.id, { revision: unlinked.revision, actor: admin }),
+      ApiErrorCode.PROGRAMME_NOT_READY,
+      422
+    );
+    expect(JSON.stringify(err.details)).toContain("Choose who receives");
   });
 });

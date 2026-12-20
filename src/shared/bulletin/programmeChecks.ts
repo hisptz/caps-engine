@@ -33,6 +33,12 @@ export type TemplateLink = {
   orgUnitLevel: { mode: "SETUP_LEVEL" } | { mode: "OFFICER_SELECTS"; levels: number[] };
 };
 
+/** A template link with its sending defaults, as activation checks it */
+export type ActivationLink = TemplateLink & {
+  defaultRecipientListId: string | null;
+  defaultChannels: string[];
+};
+
 export type LinkedTemplate = {
   id: string;
   name: string;
@@ -96,7 +102,7 @@ export function findLinkProblems(
 /** Everything still missing before the programme can be activated. */
 export function findActivationProblems(
   programme: ProgrammeShape,
-  links: { link: TemplateLink; template: LinkedTemplate }[]
+  links: { link: ActivationLink; template: LinkedTemplate }[]
 ): Problem[] {
   const problems: Problem[] = [];
 
@@ -139,6 +145,20 @@ export function findActivationProblems(
       problems.push({
         field: "templates",
         message: `"${template.name}" is deactivated`,
+        templateId: template.id,
+      });
+    }
+    if (!link.defaultRecipientListId) {
+      problems.push({
+        field: "templates",
+        message: `Choose who receives "${template.name}" bulletins`,
+        templateId: template.id,
+      });
+    }
+    if (link.defaultChannels.length === 0) {
+      problems.push({
+        field: "templates",
+        message: `Choose how "${template.name}" bulletins are sent`,
         templateId: template.id,
       });
     }
