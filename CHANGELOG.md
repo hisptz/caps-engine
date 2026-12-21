@@ -1,3 +1,10 @@
+# [3.6.0](https://github.com/hisptz/caps-engine/compare/v3.5.2...v3.6.0) (2026-12-21)
+
+### Features
+
+- add UID generation utility and integration tests for programmes and bulletin templates ([1496c0f](https://github.com/hisptz/caps-engine/commit/1496c0fb94d992a9f2ccde6e20ef0c378f8ffaff))
+- enhance bulletin template management with recipient list validation and update tests ([ec0710a](https://github.com/hisptz/caps-engine/commit/ec0710af7b336d7e3efa880cc3d7c56c3c363a5d))
+
 ## [3.5.2](https://github.com/hisptz/caps-engine/compare/v3.5.1...v3.5.2) (2026-12-17)
 
 ### Bug Fixes
