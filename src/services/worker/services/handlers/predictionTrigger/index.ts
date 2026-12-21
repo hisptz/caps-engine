@@ -16,7 +16,8 @@ import { getDatasetForPredictionSetup } from "@/services/worker/services/handler
  * Handler: prediction-trigger
  *
  * Runs a CHAP prediction setup (POST /v1/crud/prediction-setups/{id}/run) with observations
- * fetched from DHIS2 analytics. The setup carries the model, org units, covariate sources and
+ * fetched from DHIS2 analytics, or, with `columns`, from each column's own source (DHIS2 or
+ * an Open Geo Service table). The setup carries the model, org units, covariate sources and
  * period type copied from the evaluation it was promoted from, so CAPS only chooses the run
  * name and how far back the training window ends.
  *
@@ -90,9 +91,15 @@ async function runSetupPrediction({
       setup,
       periodOffset: config.period.periodOffset,
       endPeriod: config.period.endPeriod,
+      columns: config.columns,
     });
     observations = dataset.observations;
-    await warnOnIncompleteCoverage({ ctx, setup, observations });
+    await warnOnIncompleteCoverage({
+      ctx,
+      setup,
+      observations,
+      covariates: config.columns?.map(({ name }) => name),
+    });
     await datasetTask.succeed({ dataset: observations });
   } catch (error) {
     await datasetTask.fail(error instanceof Error ? error : new Error(String(error)));
@@ -130,12 +137,13 @@ async function warnOnIncompleteCoverage({
   ctx,
   setup,
   observations,
+  covariates = setup.covariateSources.map(({ covariate }) => covariate),
 }: {
   ctx: StepContext;
   setup: PredictionSetupRead;
   observations: Array<{ orgUnit: string; featureName: string }>;
+  covariates?: string[];
 }): Promise<void> {
-  const covariates = setup.covariateSources.map(({ covariate }) => covariate);
   const seen = new Map<string, Set<string>>();
   for (const { orgUnit, featureName } of observations) {
     const features = seen.get(orgUnit) ?? new Set<string>();

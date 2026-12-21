@@ -55,7 +55,8 @@ function configuredPeriodType(config: unknown): string | undefined {
 export function periodOverrideForStep(step: PeriodStep, range: RunPeriodRange): StepPeriodOverride {
   const own = configuredPeriodType(step.handlerConfig);
   switch (step.handlerKey as Handlers) {
-    case Handlers.CLIMATE_OPENEO_CREATE: {
+    case Handlers.CLIMATE_OPENEO_CREATE:
+    case Handlers.GEOSERVICE_PIPELINE_RUN: {
       const periodType = range.periodType.toLowerCase();
       if (own !== undefined && own !== periodType) {
         return { kind: "mismatch", reason: `Uses ${own} periods` };
@@ -66,7 +67,8 @@ export function periodOverrideForStep(step: PeriodStep, range: RunPeriodRange): 
       };
     }
     case Handlers.DHIS2_INSTANCE_PULL:
-    case Handlers.DHIS2_DATA_CHECK: {
+    case Handlers.DHIS2_DATA_CHECK:
+    case Handlers.CHAP_DATASET_CREATE: {
       if (own !== undefined && own !== range.periodType) {
         return { kind: "mismatch", reason: `Uses ${own.toLowerCase()} periods` };
       }

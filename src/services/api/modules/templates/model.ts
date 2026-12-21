@@ -11,6 +11,11 @@ export const createFromTemplateBody = z
   .object({
     params: z.unknown(),
     backfill: runPeriodRangeInput.optional(),
+    /**
+     * Run the workflow once now. Left out, the template decides: CHAP onboarding runs
+     * straight away, Climate → Prediction waits for its schedule.
+     */
+    start: z.boolean().optional(),
   })
   .strict();
 

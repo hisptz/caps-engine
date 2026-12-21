@@ -48,6 +48,9 @@ describe("plugin registry", () => {
         "step.event-data-upload",
         "step.dhis2-notify",
         "step.ocs-pipeline-run",
+        "step.chap-dataset-create",
+        "step.chap-evaluation-create",
+        "step.chap-evaluation-poll",
       ].sort()
     );
     expect([...PLUGIN_REGISTRY.values()].every((p) => p.builtIn)).toBe(true);
@@ -111,7 +114,7 @@ describe("loadHandlers", () => {
       key: `loaded-${p.key}`,
     }));
     const loaded = await loadHandlers(plugins);
-    expect(loaded).toHaveLength(17);
+    expect(loaded).toHaveLength(20);
   });
 
   it("names the plugin whose code does not load", async () => {

@@ -1,5 +1,9 @@
 import type {
+  DatasetMakeRequest,
+  ImportSummaryResponse,
   JobDescription,
+  MakeBacktestsRequest,
+  MakeBacktestsResponse,
   JobResponse,
   PredictionResultData,
   PredictionSetupRead,
@@ -132,4 +136,70 @@ export async function getPredictionResult({
     { params }
   );
   return response.data;
+}
+
+/**
+ * POST /v1/analytics/make-dataset
+ * Stores observations and polygons as a CHAP dataset. CHAP validates synchronously: org units
+ * missing a column or a polygon are left out and listed in `rejected`; when none are left it
+ * answers 400. The import itself is a background job, whose id is `id`.
+ */
+export async function makeDataset(request: DatasetMakeRequest): Promise<ImportSummaryResponse> {
+  try {
+    const response = await chapClient.post<ImportSummaryResponse>(
+      "v1/analytics/make-dataset",
+      request
+    );
+    return response.data;
+  } catch (err) {
+    if (axios.isAxiosError(err) && err.response) {
+      throw new Error(
+        `CHAP rejected the dataset (${err.response.status}): ${JSON.stringify(err.response.data)}`,
+        { cause: err }
+      );
+    }
+    throw err;
+  }
+}
+
+/**
+ * GET /v1/jobs/{job_id}/database_result
+ * The id of the row a finished job created, e.g. the dataset a make-dataset job stored.
+ */
+export async function getJobDatabaseResult(jobId: string): Promise<number> {
+  const response = await chapClient.get<{ id: number }>(`v1/jobs/${jobId}/database_result`);
+  return response.data.id;
+}
+
+const BACKTESTS_ERROR_HINTS: Record<number, string> = {
+  404: "The dataset or one of the models does not exist in CHAP.",
+  422: "The target column is not in the dataset, or no org unit has target values to train on.",
+};
+
+/**
+ * POST /v1/analytics/create-backtests
+ * Evaluates several configured models on one stored dataset with the same settings, one CHAP
+ * job per model; a model failing does not affect the others. Each job's database result is
+ * the id of the backtest it stored.
+ */
+export async function createBacktests(
+  request: MakeBacktestsRequest
+): Promise<MakeBacktestsResponse> {
+  try {
+    const response = await chapClient.post<MakeBacktestsResponse>(
+      "v1/analytics/create-backtests",
+      request
+    );
+    return response.data;
+  } catch (err) {
+    if (axios.isAxiosError(err) && err.response) {
+      const status = err.response.status;
+      const hint = BACKTESTS_ERROR_HINTS[status] ?? "";
+      throw new Error(
+        `CHAP refused the evaluations (${status}): ${JSON.stringify(err.response.data)}${hint ? ` — ${hint}` : ""}`,
+        { cause: err }
+      );
+    }
+    throw err;
+  }
 }

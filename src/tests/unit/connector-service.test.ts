@@ -12,8 +12,11 @@ const db = vi.hoisted(() => ({
     create: vi.fn(),
     update: vi.fn(),
   },
-  connectorRun: { findUnique: vi.fn(), updateMany: vi.fn() },
+  connectorRun: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), updateMany: vi.fn() },
   pipelineMerge: { findMany: vi.fn() },
+  executionLog: { create: vi.fn() },
+  outboxMessage: { create: vi.fn() },
+  $transaction: vi.fn(),
 }));
 
 vi.mock("@/services/api/utils/db.ts", () => ({ apiDb: db }));
@@ -50,6 +53,7 @@ describe("createConnectorBody", () => {
       on: ConnectorTriggerOn.COMPLETED,
       delayMinutes: 0,
       inputMapping: {},
+      requiresApproval: false,
       isActive: true,
     });
   });
@@ -263,5 +267,105 @@ describe("ConnectorService", () => {
       409,
       ApiErrorCode.CONNECTOR_RUN_INVALID_STATE
     );
+  });
+
+  describe("approval", () => {
+    beforeEach(() => {
+      db.$transaction.mockImplementation((fn: (tx: unknown) => unknown) => fn(db));
+      db.connectorRun.findUniqueOrThrow.mockResolvedValue({
+        sourceExecutionId: "exec-1",
+        connector: { name: "Review data" },
+      });
+      db.outboxMessage.create.mockResolvedValue({ id: "outbox-1" });
+    });
+
+    it("approves a waiting run, recording who, and queues its evaluation now", async () => {
+      db.connectorRun.updateMany.mockResolvedValue({ count: 1 });
+
+      await expect(
+        service.approveConnectorRun("run-1", { decidedBy: "allen", note: "Looks right" })
+      ).resolves.toEqual({ connectorRunId: "run-1", status: ConnectorRunStatus.WAITING });
+
+      expect(db.connectorRun.updateMany).toHaveBeenCalledWith({
+        where: { id: "run-1", status: ConnectorRunStatus.AWAITING_APPROVAL },
+        data: expect.objectContaining({
+          status: ConnectorRunStatus.WAITING,
+          decidedBy: "allen",
+          decisionNote: "Looks right",
+          decidedAt: expect.any(Date),
+          checkAt: expect.any(Date),
+        }),
+      });
+      expect(db.outboxMessage.create).toHaveBeenCalledTimes(1);
+      expect(db.executionLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          executionId: "exec-1",
+          message: 'Connector "Review data" approved by allen: Looks right',
+        }),
+      });
+    });
+
+    it("stops a waiting run without starting anything", async () => {
+      db.connectorRun.updateMany.mockResolvedValue({ count: 1 });
+
+      await expect(service.rejectConnectorRun("run-1", { decidedBy: "allen" })).resolves.toEqual({
+        connectorRunId: "run-1",
+        status: ConnectorRunStatus.REJECTED,
+      });
+      expect(db.connectorRun.updateMany).toHaveBeenCalledWith({
+        where: { id: "run-1", status: ConnectorRunStatus.AWAITING_APPROVAL },
+        data: expect.objectContaining({
+          status: ConnectorRunStatus.REJECTED,
+          reason: "Stopped by allen",
+        }),
+      });
+      expect(db.outboxMessage.create).not.toHaveBeenCalled();
+    });
+
+    it("refuses to decide a run that is not waiting for approval", async () => {
+      db.connectorRun.updateMany.mockResolvedValue({ count: 0 });
+      db.connectorRun.findUnique.mockResolvedValue({ status: ConnectorRunStatus.FIRED });
+
+      await expectApiError(
+        service.approveConnectorRun("run-1", {}),
+        409,
+        ApiErrorCode.CONNECTOR_RUN_INVALID_STATE
+      );
+      await expectApiError(
+        service.rejectConnectorRun("run-1", {}),
+        409,
+        ApiErrorCode.CONNECTOR_RUN_INVALID_STATE
+      );
+      expect(db.outboxMessage.create).not.toHaveBeenCalled();
+    });
+
+    it("answers 404 for an unknown run", async () => {
+      db.connectorRun.updateMany.mockResolvedValue({ count: 0 });
+      db.connectorRun.findUnique.mockResolvedValue(null);
+
+      await expectApiError(
+        service.approveConnectorRun("run-1", {}),
+        404,
+        ApiErrorCode.CONNECTOR_RUN_NOT_FOUND
+      );
+    });
+
+    it("can cancel a run that waits for approval", async () => {
+      db.connectorRun.findUnique.mockResolvedValue({
+        status: ConnectorRunStatus.AWAITING_APPROVAL,
+      });
+      db.connectorRun.updateMany.mockResolvedValue({ count: 1 });
+
+      await service.cancelConnectorRun("run-1");
+
+      expect(db.connectorRun.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            id: "run-1",
+            status: { in: [ConnectorRunStatus.WAITING, ConnectorRunStatus.AWAITING_APPROVAL] },
+          },
+        })
+      );
+    });
   });
 });

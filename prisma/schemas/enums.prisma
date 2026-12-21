@@ -80,6 +80,8 @@ enum ConnectorRunStatus {
   SKIPPED
   FAILED
   CANCELLED
+  AWAITING_APPROVAL
+  REJECTED
 }
 
 enum MergeTriggerRule {

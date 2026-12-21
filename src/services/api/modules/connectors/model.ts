@@ -55,6 +55,7 @@ export const createConnectorBody = z
     onCheckError: z.enum(ConnectorCheckErrorPolicy).default(ConnectorCheckErrorPolicy.OTHERWISE),
     inputMapping: inputMappingSchema.default({}),
     delayMinutes: z.number().int().min(0).max(MAX_CONNECTOR_DELAY_MINUTES).default(0),
+    requiresApproval: z.boolean().default(false),
     isActive: z.boolean().default(true),
   })
   .strict();
@@ -73,6 +74,7 @@ export const updateConnectorBody = z
     onCheckError: z.enum(ConnectorCheckErrorPolicy).optional(),
     inputMapping: inputMappingSchema.optional(),
     delayMinutes: z.number().int().min(0).max(MAX_CONNECTOR_DELAY_MINUTES).optional(),
+    requiresApproval: z.boolean().optional(),
     isActive: z.boolean().optional(),
   })
   .strict();
@@ -83,6 +85,14 @@ export const listConnectorRunsQuery = z.object({
   pageSize: z.coerce.number().min(1).max(100).default(25),
 });
 
+export const connectorRunDecisionBody = z
+  .object({
+    decidedBy: z.string().min(1).max(255).optional(),
+    note: z.string().max(2000).optional(),
+  })
+  .strict();
+
+export type ConnectorRunDecisionBody = z.infer<typeof connectorRunDecisionBody>;
 export type ListConnectorsQuery = z.infer<typeof listConnectorsQuery>;
 export type CreateConnectorBody = z.infer<typeof createConnectorBody>;
 export type UpdateConnectorBody = z.infer<typeof updateConnectorBody>;

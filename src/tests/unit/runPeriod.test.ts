@@ -82,6 +82,43 @@ describe("periodOverrideForStep", () => {
     }
   });
 
+  it("gives chap-dataset-create the range as its fixed period", () => {
+    const result = periodOverrideForStep(
+      { handlerKey: "chap-dataset-create", handlerConfig: { period: { periodType: "WEEKLY" } } },
+      weekly
+    );
+    expect(result).toEqual({
+      kind: "override",
+      override: {
+        period: { mode: "fixed", periodType: "WEEKLY", start: "2020W1", end: "2026W43" },
+      },
+    });
+  });
+
+  it("gives an Open Geo Service pipeline run the range as its fixed period", () => {
+    const step = {
+      handlerKey: Handlers.GEOSERVICE_PIPELINE_RUN,
+      handlerConfig: {
+        pipelineId: "rain-districts",
+        period: { mode: "rolling", periodType: "weekly", count: 4 },
+      },
+    };
+    const result = periodOverrideForStep(step, weekly);
+    expect(result.kind).toBe("override");
+    if (result.kind !== "override") return;
+    const merged = resolveEffectiveHandlerConfig({
+      ...step,
+      pipelineContext: { steps: { s: result.override } },
+      stepId: "s",
+    });
+    expect(merged.period).toEqual({
+      mode: "fixed",
+      periodType: "weekly",
+      id: "2020W1",
+      endId: "2026W43",
+    });
+  });
+
   it("leaves steps on another period type alone", () => {
     const daily = {
       ...climateStep,

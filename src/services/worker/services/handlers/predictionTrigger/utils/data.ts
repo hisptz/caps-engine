@@ -4,6 +4,10 @@ import { PeriodTypeEnum } from "@hisptz/dhis2-utils";
 import { DateTime, Interval } from "luxon";
 import { isEmpty } from "lodash-es";
 import { dhis2RestClient } from "@/shared/clients/dhis.ts";
+import {
+  fetchColumnObservations,
+  type DatasetColumn,
+} from "@/services/worker/utils/datasetColumns.ts";
 
 function generatePeriodId(interval: Interval, type: PeriodTypeEnum): string {
   switch (type) {
@@ -196,11 +200,14 @@ export async function getDatasetForPredictionSetup({
   setup,
   periodOffset,
   endPeriod,
+  columns,
 }: {
   ctx: StepContext;
   setup: PredictionSetupRead;
   periodOffset?: number;
   endPeriod?: string;
+  /** Where to read each column; without it, the setup's covariate sources from DHIS2 */
+  columns?: DatasetColumn[];
 }): Promise<{ observations: ProvidedData[]; periods: string[] }> {
   await ctx.log("INFO", "Getting dataset to be used for the prediction");
 
@@ -209,7 +216,7 @@ export async function getDatasetForPredictionSetup({
       `Prediction setup "${setup.name}" has no start period; re-create it from an evaluation whose dataset has one.`
     );
   }
-  if (isEmpty(setup.covariateSources)) {
+  if (isEmpty(columns) && isEmpty(setup.covariateSources)) {
     throw new Error(
       `Prediction setup "${setup.name}" has no covariate sources, so CAPS cannot fetch its inputs from DHIS2.`
     );
@@ -232,12 +239,21 @@ export async function getDatasetForPredictionSetup({
     periodCount: periods.length,
   });
 
-  const observations = await fetchObservations({
-    ctx,
-    periods,
-    orgUnits: setup.orgUnits,
-    dataSources: setup.covariateSources,
-  });
+  const observations =
+    columns && columns.length > 0
+      ? await fetchColumnObservations({
+          ctx,
+          columns,
+          periods,
+          periodType: periodType === PeriodTypeEnum.MONTHLY ? "MONTHLY" : "WEEKLY",
+          orgUnits: setup.orgUnits,
+        })
+      : await fetchObservations({
+          ctx,
+          periods,
+          orgUnits: setup.orgUnits,
+          dataSources: setup.covariateSources,
+        });
 
   return { observations, periods };
 }

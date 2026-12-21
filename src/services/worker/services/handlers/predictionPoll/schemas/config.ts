@@ -5,11 +5,6 @@ export const DEFAULT_PREDICTION_POLL = {
   timeoutHours: 6,
 };
 
-/**
- * How the step waits for its CHAP job. It checks the job's status every `intervalSeconds`
- * until CHAP reports success or failure; `timeoutHours` is only a safety net for a job left
- * STARTED for good (e.g. its worker died), set above CHAP's own two-hour model timeout.
- */
 export const predictionPollConfigSchema = z.object({
   polling: z
     .object({
@@ -22,6 +17,11 @@ export const predictionPollConfigSchema = z.object({
       timeoutHours: z.number().min(0.25).max(72).default(DEFAULT_PREDICTION_POLL.timeoutHours),
     })
     .default(DEFAULT_PREDICTION_POLL),
+  /**
+   * When the job succeeds, also read the id of the row it created (GET
+   * /v1/jobs/{id}/database_result), e.g. the dataset a chap-dataset-create step imports.
+   */
+  readResult: z.boolean().default(false),
 });
 
 export type PredictionPollConfig = z.infer<typeof predictionPollConfigSchema>;

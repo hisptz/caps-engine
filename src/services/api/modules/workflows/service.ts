@@ -304,13 +304,18 @@ export class WorkflowService {
     if (!run) {
       throw notFound("Workflow run not found", ApiErrorCode.WORKFLOW_RUN_NOT_FOUND);
     }
-    // Connectors still deciding (e.g. in their delay) keep the run going
+    // Connectors still deciding (in their delay, or waiting for a person) keep the run going
     const waitingConnectorRuns = await apiDb.connectorRun.findMany({
-      where: { status: ConnectorRunStatus.WAITING, sourceExecution: { workflowRunId: runId } },
+      where: {
+        status: { in: [ConnectorRunStatus.WAITING, ConnectorRunStatus.AWAITING_APPROVAL] },
+        sourceExecution: { workflowRunId: runId },
+      },
       orderBy: { checkAt: "asc" },
       select: {
         id: true,
+        status: true,
         checkAt: true,
+        awaitingApprovalSince: true,
         sourceExecutionId: true,
         connector: {
           select: {
@@ -347,6 +352,10 @@ export class WorkflowService {
         reason: true,
         startedOtherwise: true,
         targetExecutionId: true,
+        awaitingApprovalSince: true,
+        decidedBy: true,
+        decidedAt: true,
+        decisionNote: true,
       },
     });
     const summary = await this.summarizeRuns([runId]);
@@ -358,7 +367,7 @@ export class WorkflowService {
     const summaries = new Map<string, WorkflowRunSummary>();
     if (runIds.length === 0) return summaries;
 
-    const [executions, waiting, waitingMerges] = await Promise.all([
+    const [executions, waiting, waitingMerges, awaitingApproval] = await Promise.all([
       apiDb.pipelineExecution.findMany({
         where: { workflowRunId: { in: runIds } },
         select: { workflowRunId: true, status: true, finishedAt: true },
@@ -374,6 +383,13 @@ export class WorkflowService {
         where: { status: MergeRunStatus.WAITING, workflowRunId: { in: runIds } },
         select: { workflowRunId: true },
       }),
+      apiDb.connectorRun.findMany({
+        where: {
+          status: ConnectorRunStatus.AWAITING_APPROVAL,
+          sourceExecution: { workflowRunId: { in: runIds } },
+        },
+        select: { sourceExecution: { select: { workflowRunId: true } } },
+      }),
     ]);
 
     for (const runId of runIds) {
@@ -383,14 +399,17 @@ export class WorkflowService {
         waitingMerges.filter((m) => m.workflowRunId === runId).length;
       const status = deriveWorkflowRunStatus(
         own.map((e) => e.status),
-        waitingCount
+        waitingCount,
+        awaitingApproval.filter((a) => a.sourceExecution.workflowRunId === runId).length
       );
       const ends = own.map((e) => e.finishedAt?.getTime() ?? 0);
       summaries.set(runId, {
         status,
         executionCount: own.length,
         finishedAt:
-          status === WorkflowRunStatus.RUNNING || own.length === 0
+          status === WorkflowRunStatus.RUNNING ||
+          status === WorkflowRunStatus.AWAITING_APPROVAL ||
+          own.length === 0
             ? null
             : new Date(Math.max(...ends)),
       });

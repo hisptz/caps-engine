@@ -7,6 +7,7 @@ import {
   createConnectorBody,
   updateConnectorBody,
   listConnectorRunsQuery,
+  connectorRunDecisionBody,
 } from "@/services/api/modules/connectors/model.ts";
 
 const connectorService = new ConnectorService();
@@ -98,7 +99,8 @@ export const connectorsModule = new Elysia({ prefix: "/connectors", tags: ["Conn
     params: connectorRunIdParams,
     detail: {
       summary: "Cancel connector run",
-      description: "Stop a connector run that is still waiting to be evaluated",
+      description:
+        "Stop a connector run that is still waiting to be evaluated or waiting for approval",
       operationId: "cancelConnectorRun",
       responses: {
         "200": { description: "Cancelled connector run" },
@@ -106,4 +108,41 @@ export const connectorsModule = new Elysia({ prefix: "/connectors", tags: ["Conn
         "409": { description: "Connector run already decided" },
       },
     },
-  });
+  })
+  .post(
+    "/runs/:id/approve",
+    ({ params, body }) => connectorService.approveConnectorRun(params.id, body ?? {}),
+    {
+      params: connectorRunIdParams,
+      body: connectorRunDecisionBody,
+      detail: {
+        summary: "Approve connector run",
+        description:
+          "Let a connector run that waits for approval decide now, as its rule and check say",
+        operationId: "approveConnectorRun",
+        responses: {
+          "200": { description: "Approved; the run is evaluated now" },
+          "404": { description: "Connector run not found" },
+          "409": { description: "Connector run is not waiting for approval" },
+        },
+      },
+    }
+  )
+  .post(
+    "/runs/:id/reject",
+    ({ params, body }) => connectorService.rejectConnectorRun(params.id, body ?? {}),
+    {
+      params: connectorRunIdParams,
+      body: connectorRunDecisionBody,
+      detail: {
+        summary: "Stop connector run",
+        description: "Stop a connector run that waits for approval; it starts nothing",
+        operationId: "rejectConnectorRun",
+        responses: {
+          "200": { description: "Stopped" },
+          "404": { description: "Connector run not found" },
+          "409": { description: "Connector run is not waiting for approval" },
+        },
+      },
+    }
+  );

@@ -5,6 +5,9 @@ import climateOpenEoPoll from "./climateOpenEoPoll/plugin.ts";
 import climateOpenEoDownload from "./climateOpenEoDownload/plugin.ts";
 import predictionTrigger from "./predictionTrigger/plugin.ts";
 import predictionPoll from "./predictionPoll/plugin.ts";
+import chapDatasetCreate from "./chapDatasetCreate/plugin.ts";
+import chapEvaluationCreate from "./chapEvaluationCreate/plugin.ts";
+import chapEvaluationPoll from "./chapEvaluationPoll/plugin.ts";
 import predictionDataDownload from "./predictionDataDownload/plugin.ts";
 import dhis2InstancePull from "./dhis2InstancePull/plugin.ts";
 import dhis2InstancePush from "./dhis2InstancePush/plugin.ts";
@@ -32,6 +35,9 @@ export const BUILT_IN_PLUGINS: HandlerPlugin[] = [
   dhis2DataUpload,
   dhis2AnalyticsRun,
   dhis2Notify,
+  chapDatasetCreate,
+  chapEvaluationCreate,
+  chapEvaluationPoll,
   thresholdGeneration,
   alertGeneration,
   eventDataUpload,

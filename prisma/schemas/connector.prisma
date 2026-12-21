@@ -35,6 +35,10 @@ model PipelineConnector {
   // Minutes to wait after the source finishes before evaluating the rule
   delayMinutes Int @default(0)
 
+  // Wait for a person to approve (or stop) each run before it decides, e.g. to look at the
+  // data a pipeline produced before the next one uses it. Comes after the delay.
+  requiresApproval Boolean @default(false)
+
   isActive Boolean @default(true)
 
   createdAt DateTime @default(now())
@@ -84,6 +88,13 @@ model ConnectorRun {
 
   // What the connector's check found: { found, expected, completeness, met } or { error }
   checkResult Json?
+
+  // Approval (connectors with requiresApproval): when the run started waiting for a person,
+  // and who decided, when and why. The API takes the name from the app; it has no user.
+  awaitingApprovalSince DateTime?
+  decidedBy             String?
+  decidedAt             DateTime?
+  decisionNote          String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

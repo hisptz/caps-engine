@@ -95,6 +95,7 @@ const connectorDefaults = {
   onCheckError: ConnectorCheckErrorPolicy.OTHERWISE,
   inputMapping: {},
   delayMinutes: 0,
+  requiresApproval: false,
   isActive: true,
 } as const;
 
