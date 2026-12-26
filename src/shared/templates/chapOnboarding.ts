@@ -6,7 +6,8 @@ import {
 } from "@/services/worker/services/handlers/dhis2InstancePull/schemas/config.ts";
 import { MAX_ROLLING_COUNT } from "@/services/worker/services/handlers/climateOpenEo/schemas/config.ts";
 import { NON_FORECASTING_WEATHER_PROVIDERS } from "@/services/worker/services/handlers/chapEvaluationCreate/schemas/config.ts";
-import type { DatasetColumn } from "@/services/worker/utils/datasetColumns.ts";
+import { dailyRollupSchema, type DatasetColumn } from "@/services/worker/utils/datasetColumns.ts";
+import { spatialMethodSchema } from "@/services/worker/services/handlers/geoserviceTableSave/schemas/config.ts";
 import { GEOSERVICE_PIPELINE_ID_PATTERN } from "@/shared/clients/geoservicePipelines.ts";
 import { SOURCE_ROUTE_CODE_PATTERN } from "@/shared/constants/sourceRoutes.ts";
 import {
@@ -31,8 +32,8 @@ import {
 
 // ============================================================
 // Template: CHAP onboarding
-// For a place with no CHAP prediction setup yet. Onboarding: compute the climate history in
-// Open Geo Service tables, pull the disease history, build a CHAP dataset from both, let
+// For a place with no CHAP prediction setup yet. Onboarding: ingest the climate history into
+// Open Geo Service and aggregate it to tables, pull the disease history, build a CHAP dataset from both, let
 // someone review it, evaluate models on it and tell the modeller, who picks the best one in
 // CHAP's modeling app and creates a prediction setup from it. Choosing that setup turns the
 // workflow into routine predictions: the same climate and disease pipelines refresh the
@@ -58,10 +59,32 @@ const pipelineId = z.string().regex(GEOSERVICE_PIPELINE_ID_PATTERN, {
 
 const noOne = { users: [], userGroups: [] };
 
-export const onboardingClimateColumnSchema = z.object({
+const climateColumnBase = {
   name: columnName,
   /** What it is called in names, e.g. "rainfall"; the column name otherwise */
   label: z.string().trim().min(1).max(60).optional(),
+};
+
+/** A column from an Open Geo Service dataset: CAPS ingests it and saves it to a table itself. */
+export const onboardingDatasetColumnSchema = z.object({
+  ...climateColumnBase,
+  dataset: z.object({
+    /** An Open Geo Service data source, ingested on the first run when it is not yet */
+    datasetId: z.string().min(1),
+    /** Its own periods. Daily values are rolled up; others must match the workflow's. */
+    periodType: z.enum(["daily", "weekly", "monthly"]),
+    /** Areas the values are reported on: features whose ids are the org units' ids */
+    collection: z.string().min(1),
+    method: spatialMethodSchema.default("mean"),
+    dailyRollup: dailyRollupSchema.default("mean"),
+  }),
+  /** Also kept in DHIS2, in this data element */
+  dhis2: z.object({ dataElementId: uid }).optional(),
+});
+
+/** A column an Open Geo Service pipeline someone set up already computes into its table. */
+export const onboardingPipelineColumnSchema = z.object({
+  ...climateColumnBase,
   /** Open Geo Service pipeline that computes the column into its table */
   pipelineId,
   /** Table dataset the pipeline writes, and the feature collection its rows are on */
@@ -71,6 +94,11 @@ export const onboardingClimateColumnSchema = z.object({
   /** Also kept in DHIS2: the data element, and the pipeline that delivers it there */
   dhis2: z.object({ dataElementId: uid, pipelineId }).optional(),
 });
+
+export const onboardingClimateColumnSchema = z.union([
+  onboardingDatasetColumnSchema,
+  onboardingPipelineColumnSchema,
+]);
 
 export const onboardingParamsSchema = z
   .object({
@@ -162,6 +190,23 @@ export const onboardingParamsSchema = z
       if (seen.has(name)) issue(path, `Two columns are called "${name}"`);
       seen.add(name);
     }
+    const dataElements = new Set<string>();
+    params.climate.forEach((column, i) => {
+      if (column.dhis2) {
+        if (dataElements.has(column.dhis2.dataElementId)) {
+          issue(["climate", i, "dhis2", "dataElementId"], "Two columns use this data element");
+        }
+        dataElements.add(column.dhis2.dataElementId);
+      }
+      if (!("dataset" in column)) return;
+      const { periodType } = column.dataset;
+      if (periodType !== "daily" && periodType !== params.periodType.toLowerCase()) {
+        issue(
+          ["climate", i, "dataset", "periodType"],
+          `${periodType} values cannot fill a ${params.periodType.toLowerCase()} dataset`
+        );
+      }
+    });
     const weather = params.evaluation?.futureWeatherProvider;
     if (weather && NON_FORECASTING_WEATHER_PROVIDERS.has(weather)) {
       issue(
@@ -180,6 +225,28 @@ export const onboardingParamsSchema = z
 
 export type OnboardingParams = z.infer<typeof onboardingParamsSchema>;
 export type OnboardingClimateColumn = z.infer<typeof onboardingClimateColumnSchema>;
+export type OnboardingDatasetColumn = z.infer<typeof onboardingDatasetColumnSchema>;
+export type OnboardingPipelineColumn = z.infer<typeof onboardingPipelineColumnSchema>;
+
+export const isDatasetColumn = (c: OnboardingClimateColumn): c is OnboardingDatasetColumn =>
+  "dataset" in c;
+export const isPipelineColumn = (c: OnboardingClimateColumn): c is OnboardingPipelineColumn =>
+  !isDatasetColumn(c);
+
+/**
+ * The table CAPS saves a dataset to. It depends only on what the values are, so workflows
+ * that use the same dataset, areas and method share one table and its history.
+ */
+export function climateTableId({
+  datasetId,
+  collection,
+  method,
+}: OnboardingDatasetColumn["dataset"]) {
+  return `caps_${datasetId}_${collection}_${method}`
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "_")
+    .slice(0, 128);
+}
 
 /** Onboarding builds the dataset and evaluates; routine predicts from the chosen setup. */
 export type OnboardingPhase = "onboarding" | "routine";
@@ -195,34 +262,45 @@ export function onboardingColumns(params: OnboardingParams): DatasetColumn[] {
       name: params.disease.column,
       source: { kind: "dhis2", dataItemId: params.disease.dataItemId },
     },
-    ...params.climate.map(
-      (column): DatasetColumn => ({
-        name: column.name,
-        source: {
-          kind: "geoservice",
-          tableId: column.tableId,
-          collection: column.collection,
-          ...(column.reducer ? { reducer: column.reducer } : {}),
-          ...(column.dhis2 ? { dataElementId: column.dhis2.dataElementId } : {}),
-        },
-      })
-    ),
-    ...params.covariates.map(
-      (c): DatasetColumn => ({ name: c.name, source: { kind: "dhis2", dataItemId: c.dataItemId } })
-    ),
+    ...params.climate.map((column): DatasetColumn => ({
+      name: column.name,
+      source: {
+        kind: "geoservice",
+        ...(isDatasetColumn(column)
+          ? {
+              tableId: climateTableId(column.dataset),
+              collection: column.dataset.collection,
+              ...(column.dataset.periodType === "daily"
+                ? { dailyRollup: column.dataset.dailyRollup }
+                : {}),
+            }
+          : {
+              tableId: column.tableId,
+              collection: column.collection,
+              ...(column.reducer ? { reducer: column.reducer } : {}),
+            }),
+        ...(column.dhis2 ? { dataElementId: column.dhis2.dataElementId } : {}),
+      },
+    })),
+    ...params.covariates.map((c): DatasetColumn => ({
+      name: c.name,
+      source: { kind: "dhis2", dataItemId: c.dataItemId },
+    })),
   ];
 }
 
 /** Every Open Geo Service pipeline the climate pipeline runs, with the column it serves. */
 export function climatePipelineRuns(
   params: OnboardingParams
-): { pipelineId: string; column: OnboardingClimateColumn; into: "table" | "dhis2" }[] {
-  const runs = params.climate.flatMap((column) => [
-    { pipelineId: column.pipelineId, column, into: "table" as const },
-    ...(column.dhis2
-      ? [{ pipelineId: column.dhis2.pipelineId, column, into: "dhis2" as const }]
-      : []),
-  ]);
+): { pipelineId: string; column: OnboardingPipelineColumn; into: "table" | "dhis2" }[] {
+  const runs = params.climate
+    .filter(isPipelineColumn)
+    .flatMap((column) => [
+      { pipelineId: column.pipelineId, column, into: "table" as const },
+      ...(column.dhis2
+        ? [{ pipelineId: column.dhis2.pipelineId, column, into: "dhis2" as const }]
+        : []),
+    ]);
   // Two columns may share a pipeline; it runs once
   return runs.filter(
     (run, index) => runs.findIndex((r) => r.pipelineId === run.pipelineId) === index
@@ -328,6 +406,64 @@ function notifyStep(
 /** Onboarding covers the history once; routine refreshes the recent periods each run. */
 type Window = { kind: "history" } | { kind: "recent"; count: number };
 
+/**
+ * Ingests the datasets the climate columns read, saves them per area to tables, and uploads
+ * the columns also kept in DHIS2. Columns that read one table share it.
+ */
+function datasetColumnSteps(
+  params: OnboardingParams,
+  period: Record<string, unknown>,
+  span: string
+): PlannedStep[] {
+  const columns = params.climate.filter(isDatasetColumn);
+  if (columns.length === 0) return [];
+  const datasetIds = [...new Set(columns.map((c) => c.dataset.datasetId))];
+  const tables = new Map<string, Record<string, unknown>>();
+  for (const { dataset, dhis2 } of columns) {
+    const tableId = climateTableId(dataset);
+    tables.set(tableId, {
+      tableId,
+      datasetId: dataset.datasetId,
+      collection: dataset.collection,
+      method: dataset.method,
+      ...tables.get(tableId),
+      ...(dhis2
+        ? { dhis2: { dataElementId: dhis2.dataElementId, dailyRollup: dataset.dailyRollup } }
+        : {}),
+    });
+  }
+  const labels = listWords(columns.map(climateLabel));
+  const areas = listWords([...new Set(columns.map((c) => c.dataset.collection))]);
+  const stored = columns.filter((c) => c.dhis2);
+  const steps: PlannedStep[] = [
+    {
+      name: "Get the climate data",
+      description: `Checks that Open Geo Service holds ${listWords(datasetIds)} for ${span} and downloads what is missing. The first run can take hours.`,
+      handlerKey: Handlers.GEOSERVICE_INGEST,
+      handlerConfig: { datasetIds, period },
+    },
+    {
+      name: `Aggregate ${labels} to ${areas}`,
+      description: `Computes ${labels} for ${areas} and saves the values in Open Geo Service, where CHAP's dataset is built from.`,
+      handlerKey: Handlers.GEOSERVICE_TABLE_SAVE,
+      handlerConfig: {
+        tables: [...tables.values()],
+        period,
+        ...(stored.length > 0 ? { orgUnit: orgUnitConfig(params) } : {}),
+      },
+    },
+  ];
+  if (stored.length > 0) {
+    steps.push({
+      name: `Upload ${listWords(stored.map(climateLabel))}`,
+      description: "Also stores these values in staging (create and update).",
+      handlerKey: Handlers.DHIS2_DATA_UPLOAD,
+      handlerConfig: DEFAULT_IMPORT,
+    });
+  }
+  return steps;
+}
+
 function climatePipeline(
   params: OnboardingParams,
   window: Window,
@@ -349,18 +485,21 @@ function climatePipeline(
       `Computes ${listWords(labels)} for ${span} in Open Geo Service` +
       (stored ? ", and delivers the columns kept in DHIS2 to staging." : "."),
     onFailure: params.notify.onFailure,
-    steps: climatePipelineRuns(params).map(({ pipelineId, column, into }) => ({
-      name:
-        into === "table"
-          ? `Compute ${climateLabel(column)}`
-          : `Deliver ${climateLabel(column)} to DHIS2`,
-      description:
-        into === "table"
-          ? `Runs Open Geo Service pipeline "${pipelineId}", which writes ${climateLabel(column)} per org unit into table ${column.tableId}.`
-          : `Runs Open Geo Service pipeline "${pipelineId}", which delivers ${climateLabel(column)} to data element ${column.dhis2!.dataElementId} in staging.`,
-      handlerKey: Handlers.GEOSERVICE_PIPELINE_RUN,
-      handlerConfig: { pipelineId, period, mode: "live" },
-    })),
+    steps: [
+      ...climatePipelineRuns(params).map(({ pipelineId, column, into }) => ({
+        name:
+          into === "table"
+            ? `Compute ${climateLabel(column)}`
+            : `Deliver ${climateLabel(column)} to DHIS2`,
+        description:
+          into === "table"
+            ? `Runs Open Geo Service pipeline "${pipelineId}", which writes ${climateLabel(column)} per org unit into table ${column.tableId}.`
+            : `Runs Open Geo Service pipeline "${pipelineId}", which delivers ${climateLabel(column)} to data element ${column.dhis2!.dataElementId} in staging.`,
+        handlerKey: Handlers.GEOSERVICE_PIPELINE_RUN,
+        handlerConfig: { pipelineId, period, mode: "live" },
+      })),
+      ...datasetColumnSteps(params, period, span),
+    ],
   };
 }
 

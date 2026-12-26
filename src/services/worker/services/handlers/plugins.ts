@@ -19,6 +19,8 @@ import alertGeneration from "./alertGeneration/plugin.ts";
 import eventDataUpload from "./eventDataUpload/plugin.ts";
 import dhis2Notify from "./dhis2Notify/plugin.ts";
 import geoservicePipelineRun from "./geoservicePipelineRun/plugin.ts";
+import geoserviceIngest from "./geoserviceIngest/plugin.ts";
+import geoserviceTableSave from "./geoserviceTableSave/plugin.ts";
 
 export const BUILT_IN_PLUGINS: HandlerPlugin[] = [
   openGeoServiceSync,
@@ -26,6 +28,8 @@ export const BUILT_IN_PLUGINS: HandlerPlugin[] = [
   climateOpenEoPoll,
   climateOpenEoDownload,
   geoservicePipelineRun,
+  geoserviceIngest,
+  geoserviceTableSave,
   predictionTrigger,
   predictionPoll,
   predictionDataDownload,

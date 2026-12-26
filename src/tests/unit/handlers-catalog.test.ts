@@ -19,7 +19,7 @@ import { dhis2AnalyticsRunConfigSchema } from "@/services/worker/services/handle
 describe("handler catalog", () => {
   it("lists all registered handlers with display metadata", () => {
     const handlers = listHandlerDescriptors();
-    expect(handlers).toHaveLength(20);
+    expect(handlers).toHaveLength(22);
     const keys = handlers.map((h) => h.key).sort();
     expect(keys).toEqual(
       [
@@ -32,6 +32,8 @@ describe("handler catalog", () => {
         "climate-openeo-download",
         "climate-openeo-poll",
         "ocs-pipeline-run",
+        "geoservice-ingest",
+        "geoservice-table-save",
         "dhis2-analytics-run",
         "dhis2-data-check",
         "dhis2-data-upload",
@@ -60,9 +62,7 @@ describe("handler catalog", () => {
 
   it("tells the app which DHIS2 picker to draw for hinted fields", () => {
     const hint = (handlerKey: string, ...path: string[]) => {
-      let node = getHandlerDescriptor(handlerKey)?.schemas?.config as
-        | Record<string, unknown>
-        | undefined;
+      let node = getHandlerDescriptor(handlerKey)?.schemas?.config;
       for (const key of path) {
         node = (node?.properties as Record<string, Record<string, unknown>> | undefined)?.[key];
       }

@@ -48,6 +48,8 @@ describe("plugin registry", () => {
         "step.event-data-upload",
         "step.dhis2-notify",
         "step.ocs-pipeline-run",
+        "step.geoservice-ingest",
+        "step.geoservice-table-save",
         "step.chap-dataset-create",
         "step.chap-evaluation-create",
         "step.chap-evaluation-poll",
@@ -114,7 +116,7 @@ describe("loadHandlers", () => {
       key: `loaded-${p.key}`,
     }));
     const loaded = await loadHandlers(plugins);
-    expect(loaded).toHaveLength(20);
+    expect(loaded).toHaveLength(22);
   });
 
   it("names the plugin whose code does not load", async () => {

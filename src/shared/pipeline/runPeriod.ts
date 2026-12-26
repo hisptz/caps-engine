@@ -56,7 +56,9 @@ export function periodOverrideForStep(step: PeriodStep, range: RunPeriodRange): 
   const own = configuredPeriodType(step.handlerConfig);
   switch (step.handlerKey as Handlers) {
     case Handlers.CLIMATE_OPENEO_CREATE:
-    case Handlers.GEOSERVICE_PIPELINE_RUN: {
+    case Handlers.GEOSERVICE_PIPELINE_RUN:
+    case Handlers.GEOSERVICE_INGEST:
+    case Handlers.GEOSERVICE_TABLE_SAVE: {
       const periodType = range.periodType.toLowerCase();
       if (own !== undefined && own !== periodType) {
         return { kind: "mismatch", reason: `Uses ${own} periods` };

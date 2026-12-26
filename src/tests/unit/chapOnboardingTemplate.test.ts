@@ -165,6 +165,79 @@ describe("onboarding plan", () => {
     });
   });
 
+  it("ingests datasets, saves them to tables and uploads the ones kept in DHIS2", () => {
+    const dataset = {
+      datasetId: "era5land_precipitation_daily",
+      periodType: "daily",
+      collection: "districts",
+      dailyRollup: "sum",
+    };
+    const weekly = params({
+      periodType: "WEEKLY",
+      history: { start: "2024W1", end: "2024W52" },
+      climate: [
+        { name: "rainfall", dataset, dhis2: { dataElementId: RAIN_DE } },
+        {
+          name: "mean_temperature",
+          dataset: { ...dataset, datasetId: "era5land_temperature_daily", dailyRollup: "mean" },
+        },
+      ],
+    });
+    const plan = buildOnboardingPlan(weekly, null);
+    const steps = stepsOf(plan, "climate");
+    const period = { mode: "fixed", periodType: "weekly", id: "2024W1", endId: "2024W52" };
+
+    expect(steps.map((s) => s.handlerKey)).toEqual([
+      Handlers.GEOSERVICE_INGEST,
+      Handlers.GEOSERVICE_TABLE_SAVE,
+      Handlers.DHIS2_DATA_UPLOAD,
+    ]);
+    expect(steps[0]!.handlerConfig).toEqual({
+      datasetIds: ["era5land_precipitation_daily", "era5land_temperature_daily"],
+      period,
+    });
+    expect(steps[1]!.handlerConfig).toMatchObject({
+      period,
+      orgUnit: { levels: [3] },
+      tables: [
+        {
+          tableId: "caps_era5land_precipitation_daily_districts_mean",
+          dhis2: { dataElementId: RAIN_DE, dailyRollup: "sum" },
+        },
+        { tableId: "caps_era5land_temperature_daily_districts_mean" },
+      ],
+    });
+    for (const step of steps) {
+      expect(validateHandlerConfig(step.handlerKey, step.handlerConfig)).toMatchObject({
+        success: true,
+      });
+    }
+    expect(onboardingColumns(weekly)[1]!.source).toEqual({
+      kind: "geoservice",
+      tableId: "caps_era5land_precipitation_daily_districts_mean",
+      collection: "districts",
+      dailyRollup: "sum",
+      dataElementId: RAIN_DE,
+    });
+  });
+
+  it("refuses monthly climate in a weekly dataset", () => {
+    const result = onboardingParamsSchema.safeParse({
+      ...params(),
+      periodType: "WEEKLY",
+      history: { start: "2024W1", end: "2024W52" },
+      climate: [
+        {
+          name: "rainfall",
+          dataset: { datasetId: "rain_monthly", periodType: "monthly", collection: "districts" },
+        },
+      ],
+    });
+    expect(result.error?.issues.map((i) => i.path)).toEqual([
+      ["climate", 0, "dataset", "periodType"],
+    ]);
+  });
+
   it("runs a pipeline two columns share once", () => {
     const shared = params({
       climate: [

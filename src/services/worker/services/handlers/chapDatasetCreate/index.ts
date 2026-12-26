@@ -69,12 +69,13 @@ export function assertEveryColumnHasValues(
       .map(({ name, source }) =>
         source.kind === "dhis2"
           ? `${name} (DHIS2 ${source.dataItemId})`
-          : `${name} (Open Geo Service table ${source.tableId})`
+          : `${name} (Open Geo Service table ${source.tableId}, areas "${source.collection}")`
       )
       .join(", ");
     throw new StepPermanentError(
       `No values for ${where} in these periods and org units. Check the data is there ` +
-        `(for DHIS2, that analytics has run since it was imported), then run again.`
+        `(for DHIS2, that analytics has run since it was imported; for Open Geo Service, that ` +
+        `the areas are the dataset's org units, e.g. districts for district data), then run again.`
     );
   }
   return counts;

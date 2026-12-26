@@ -1,10 +1,16 @@
 import { z } from "zod";
 import { isEmpty } from "lodash-es";
+import { DateTime } from "luxon";
 import type { StepContext } from "@/services/worker/types/service.ts";
 import type { PullPeriodType } from "@/services/worker/services/handlers/dhis2InstancePull/schemas/config.ts";
 import { dhis2RestClient } from "@/shared/clients/dhis.ts";
 import { climateApiClient } from "@/shared/clients/climateApi.ts";
 import { capsField } from "@/shared/handlers/fields.ts";
+import {
+  parsePeriodId,
+  periodEnd,
+  toPeriodId,
+} from "@/services/worker/services/handlers/dhis2InstancePull/utils/periods.ts";
 
 // ============================================================
 // Dataset columns
@@ -20,6 +26,11 @@ export const dhis2ColumnSourceSchema = z.object({
   dataItemId: capsField(z.string().min(1), "dataElement"),
 });
 
+/** How daily values become one weekly or monthly value: rainfall adds up, temperature averages. */
+export const dailyRollupSchema = z.enum(["sum", "mean"]);
+
+export type DailyRollup = z.infer<typeof dailyRollupSchema>;
+
 export const geoserviceColumnSourceSchema = z.object({
   kind: z.literal("geoservice"),
   /** Id of an Open Geo Service table dataset */
@@ -28,6 +39,11 @@ export const geoserviceColumnSourceSchema = z.object({
   collection: z.string().min(1),
   /** Only rows aggregated with this reducer, e.g. mean or sum, when the table holds several */
   reducer: z.string().min(1).optional(),
+  /**
+   * The table holds daily values, which CAPS rolls up to the dataset's weeks or months. Open
+   * Geo Service does not aggregate in time. Left out, the table already has those periods.
+   */
+  dailyRollup: dailyRollupSchema.optional(),
   /**
    * A DHIS2 data element that also holds this column's values. Only sent to CHAP as the
    * column's data source, so CHAP's modeling app can fetch it; CAPS keeps reading the table.
@@ -150,49 +166,122 @@ type TableRow = Record<string, unknown> & {
   value?: number | null;
 };
 
+type ReadColumnInput = {
+  name: string;
+  source: z.infer<typeof geoserviceColumnSourceSchema>;
+  /** Consecutive periods, oldest first */
+  periods: string[];
+  periodType: PullPeriodType;
+  /** Left out, every feature of the collection */
+  orgUnits?: string[];
+};
+
+/** Rows with a value whose period starts from `start` to `end`, for the wanted org units. */
+async function readTableRows(
+  source: ReadColumnInput["source"],
+  range: { start: string; end: string },
+  orgUnits: string[] | undefined
+): Promise<{ orgUnit: string; label: string; value: number }[]> {
+  const response = await climateApiClient.get<{ items: TableRow[] }>(
+    `tables/${encodeURIComponent(source.tableId)}/rows`,
+    {
+      params: {
+        collection: source.collection,
+        ...range,
+        format: "json",
+        ...(source.reducer ? { reducer: source.reducer } : {}),
+      },
+    }
+  );
+  const wanted = orgUnits ? new Set(orgUnits) : null;
+  return (response.data.items ?? []).flatMap((row) => {
+    if (typeof row.feature_id !== "string" || (wanted && !wanted.has(row.feature_id))) return [];
+    if (typeof row.value !== "number" || !Number.isFinite(row.value)) return [];
+    if (typeof row.period !== "string") return [];
+    return [{ orgUnit: row.feature_id, label: row.period, value: row.value }];
+  });
+}
+
 /**
  * Values of one Open Geo Service column, from GET /tables/{id}/rows. Reads tables in the
  * built-in aggregation schema (`feature_id`, `period`, `value`); a row with no value is
  * left out, as DHIS2 analytics leaves out an empty cell.
  */
-export async function fetchGeoserviceColumn({
-  name,
-  source,
-  periods,
-  periodType,
-  orgUnits,
-}: {
-  name: string;
-  source: z.infer<typeof geoserviceColumnSourceSchema>;
-  periods: string[];
-  periodType: PullPeriodType;
-  orgUnits: string[];
-}): Promise<Observation[]> {
-  const params: Record<string, string> = {
-    collection: source.collection,
+export async function fetchGeoserviceColumn(input: ReadColumnInput): Promise<Observation[]> {
+  const { name, source, periods, periodType, orgUnits } = input;
+  if (source.dailyRollup) return rollUpDailyColumn(input, source.dailyRollup);
+
+  const range = {
     start: periodStartDate(periods[0]!, periodType),
     end: periodStartDate(periods.at(-1)!, periodType),
-    format: "json",
   };
-  if (source.reducer) params.reducer = source.reducer;
-
-  const response = await climateApiClient.get<{ items: TableRow[] }>(
-    `tables/${encodeURIComponent(source.tableId)}/rows`,
-    { params }
-  );
-
-  const wanted = new Set(orgUnits);
   const wantedPeriods = new Set(periods);
-  const observations: Observation[] = [];
-  for (const row of response.data.items ?? []) {
-    if (typeof row.feature_id !== "string" || !wanted.has(row.feature_id)) continue;
-    if (typeof row.value !== "number" || !Number.isFinite(row.value)) continue;
-    const period =
-      typeof row.period === "string" ? geoservicePeriodToDhis2(row.period, periodType) : null;
-    if (!period || !wantedPeriods.has(period)) continue;
-    observations.push({ featureName: name, orgUnit: row.feature_id, period, value: row.value });
+  return (await readTableRows(source, range, orgUnits)).flatMap(({ orgUnit, label, value }) => {
+    const period = geoservicePeriodToDhis2(label, periodType);
+    return period && wantedPeriods.has(period)
+      ? [{ featureName: name, orgUnit, period, value }]
+      : [];
+  });
+}
+
+/** Days of daily rows read per request; a year of a few hundred org units is some MB of JSON. */
+const DAILY_READ_DAYS = 366;
+
+/**
+ * Weekly or monthly values from a daily table. A period an org unit lacks a day of is left
+ * out: a sum over part of a month would read as a dry month.
+ */
+async function rollUpDailyColumn(
+  { name, source, periods, periodType, orgUnits }: ReadColumnInput,
+  rollup: DailyRollup
+): Promise<Observation[]> {
+  const first = parsePeriodId(periods[0]!, periodType);
+  const last = periodEnd(periods.at(-1)!, periodType).minus({ days: 1 });
+  const wantedPeriods = new Set(periods);
+
+  const periodOfDay = new Map<string, string>();
+  const totals = new Map<string, { orgUnit: string; period: string; sum: number; days: number }>();
+  for (let start = first; start <= last; start = start.plus({ days: DAILY_READ_DAYS })) {
+    const end = DateTime.min(start.plus({ days: DAILY_READ_DAYS - 1 }), last);
+    const rows = await readTableRows(
+      source,
+      { start: start.toISODate()!, end: end.toISODate()! },
+      orgUnits
+    );
+    for (const { orgUnit, label, value } of rows) {
+      let period = periodOfDay.get(label);
+      if (period === undefined) {
+        const day = /^\d{4}-\d{2}-\d{2}$/.test(label)
+          ? DateTime.fromISO(label, { zone: "utc" })
+          : null;
+        if (!day?.isValid) {
+          throw new Error(
+            `Table "${source.tableId}" does not hold daily values (it has period "${label}")`
+          );
+        }
+        period = toPeriodId(day, periodType);
+        periodOfDay.set(label, period);
+      }
+      if (!wantedPeriods.has(period)) continue;
+      const key = `${orgUnit}|${period}`;
+      const total = totals.get(key) ?? { orgUnit, period, sum: 0, days: 0 };
+      total.sum += value;
+      total.days += 1;
+      totals.set(key, total);
+    }
   }
-  return observations;
+
+  const daysIn = new Map(
+    periods.map((period) => [
+      period,
+      periodEnd(period, periodType).diff(parsePeriodId(period, periodType), "days").days,
+    ])
+  );
+  return [...totals.values()].flatMap(({ orgUnit, period, sum, days }) =>
+    days === daysIn.get(period)
+      ? [{ featureName: name, orgUnit, period, value: rollup === "sum" ? sum : sum / days }]
+      : []
+  );
 }
 
 /** Number of values each column has. */
@@ -250,16 +339,26 @@ export async function fetchColumnObservations({
       tableId: column.source.tableId,
       collection: column.source.collection,
       reducer: column.source.reducer,
+      dailyRollup: column.source.dailyRollup,
     });
-    observations.push(
-      ...(await fetchGeoserviceColumn({
-        name: column.name,
-        source: column.source,
-        periods,
-        periodType,
-        orgUnits,
-      }))
-    );
+    const values = await fetchGeoserviceColumn({
+      name: column.name,
+      source: column.source,
+      periods,
+      periodType,
+      orgUnits,
+    });
+    const found = new Set(values.map(({ orgUnit }) => orgUnit));
+    const missing = orgUnits.filter((id) => !found.has(id));
+    if (missing.length > 0) {
+      await ctx.log(
+        "WARN",
+        `"${column.name}" has no values for ${missing.length} of ${orgUnits.length} org units. ` +
+          `Check that the areas "${column.source.collection}" are the dataset's org units.`,
+        { column: column.name, orgUnits: missing.slice(0, 20) }
+      );
+    }
+    observations.push(...values);
   }
 
   return observations;

@@ -6,7 +6,7 @@ import type { GeoservicePipelineFacts } from "@/services/api/modules/templates/s
 import { clearExecutionData, createTestPrisma } from "../utils/helpers.ts";
 
 // The services read the API's shared client; point it at the test database
-const db = vi.hoisted(() => ({ client: undefined as unknown }));
+const db = vi.hoisted(() => ({ client: undefined }));
 vi.mock("@/services/api/utils/db.ts", () => ({
   get apiDb() {
     return db.client;
@@ -36,6 +36,10 @@ const tables: Record<string, GeoservicePipelineFacts> = {
 };
 
 const lookups = {
+  climateSources: vi.fn(async () => ({
+    dataSources: [{ id: "era5land_precipitation_daily", periodType: "daily" }],
+    collections: ["districts"],
+  })),
   predictionSetup: vi.fn(async (id: number) => ({ setup: id === setup.id ? setup : null })),
   dataElementNames: vi.fn<(ids: string[]) => Promise<Record<string, string> | null>>(async () => ({
     [CASES]: "Malaria cases",
@@ -123,6 +127,47 @@ describe("CHAP onboarding template", () => {
         message: expect.stringContaining("writes table rain_districts, not other"),
       }),
     ]);
+  });
+
+  describe("climate from Open Geo Service datasets", () => {
+    const rainfall = (dataset: Record<string, unknown> = {}) => ({
+      name: "rainfall",
+      dataset: {
+        datasetId: "era5land_precipitation_daily",
+        periodType: "daily",
+        collection: "districts",
+        dailyRollup: "sum",
+        ...dataset,
+      },
+    });
+
+    it("refuses a data source or areas Open Geo Service does not have", async () => {
+      const preview = await service.preview(
+        "chap-onboarding",
+        params({ climate: [rainfall({ datasetId: "nope", collection: "villages" })] })
+      );
+      expect(preview.errors.map((e) => e.path)).toEqual([
+        "climate.0.dataset.datasetId",
+        "climate.0.dataset.collection",
+      ]);
+      expect(lookups.geoservicePipelines).not.toHaveBeenCalled();
+    });
+
+    it("creates a climate pipeline that ingests, then saves the table", async () => {
+      const { workflow } = await service.create("chap-onboarding", {
+        params: params({ climate: [rainfall()] }),
+        start: false,
+      });
+      const climate = pipeline(workflow.pipelines, "Compute climate in Open Geo Service");
+      const steps = await prisma.pipelineStep.findMany({
+        where: { pipelineId: climate.id },
+        orderBy: { stepOrder: "asc" },
+      });
+      expect(steps.map((s) => s.handlerKey)).toEqual([
+        Handlers.GEOSERVICE_INGEST,
+        Handlers.GEOSERVICE_TABLE_SAVE,
+      ]);
+    });
   });
 
   it("creates the onboarding pipelines, waits for approval before evaluating, and starts", async () => {

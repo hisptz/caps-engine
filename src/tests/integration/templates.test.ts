@@ -7,7 +7,7 @@ import type { TemplatePredictionSetup } from "@/shared/templates/climatePredicti
 import { clearExecutionData, createTestPrisma } from "../utils/helpers.ts";
 
 // The services read the API's shared client; point it at the test database
-const db = vi.hoisted(() => ({ client: undefined as unknown }));
+const db = vi.hoisted(() => ({ client: undefined }));
 vi.mock("@/services/api/utils/db.ts", () => ({
   get apiDb() {
     return db.client;
@@ -37,6 +37,10 @@ const setup: TemplatePredictionSetup = {
 };
 
 const lookups = {
+  climateSources: vi.fn(async () => ({
+    dataSources: [{ id: "era5land_precipitation_daily", periodType: "daily" }],
+    collections: ["districts"],
+  })),
   predictionSetup: vi.fn(async (id: number) => ({ setup: id === setup.id ? setup : null })),
   dataElementNames: vi.fn<(ids: string[]) => Promise<Record<string, string> | null>>(async () => ({
     [RAIN]: "Rainfall",
