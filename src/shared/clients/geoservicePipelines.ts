@@ -246,15 +246,6 @@ export async function getGeoserviceDatasetPeriodType(datasetId: string): Promise
   return typeof item?.period_type === "string" ? item.period_type.toLowerCase() : null;
 }
 
-/** A dataset's published STAC collection, which carries its variables' CF `cell_methods`. */
-export async function getGeoserviceDatasetCollection(datasetId: string): Promise<unknown> {
-  const { data } = await climateApiClient.get<unknown>(
-    `/stac/${encodeURIComponent(datasetId)}/collection.json`,
-    { headers: JSON_HEADERS }
-  );
-  return data;
-}
-
 // --- workflow parameters, as geoservice reads them (open_geo_service/pipelines/workflow.py) ---
 
 const TEMPORAL_INTERVAL = "temporal-interval";

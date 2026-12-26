@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, type MockInstance } from "vitest";
 import axios, { type AxiosError } from "axios";
 
 vi.mock("@/shared/clients/climateApi.ts", () => ({
@@ -26,6 +26,7 @@ import { climateApiClient } from "@/shared/clients/climateApi.ts";
 import { climateJobRegistry } from "@/services/api/utils/climate/jobRegistry.ts";
 import { ClimateService } from "@/services/api/modules/climate/service.ts";
 import { ApiError } from "@/shared/api/errors.ts";
+import { logger } from "@/shared/utils";
 
 const climateService = new ClimateService();
 
@@ -60,98 +61,153 @@ async function expectApiError(promise: Promise<unknown>): Promise<ApiError> {
   throw new Error("expected promise to reject with an ApiError");
 }
 
-describe("ClimateService.listCollections", () => {
-  beforeEach(() => {
-    mockGet.mockReset();
+/** Serves the given documents by path, and 404 for any other. */
+function serveStac(documents: Record<string, unknown>) {
+  mockGet.mockImplementation((url: string) => {
+    const document = documents[url];
+    if (document instanceof Error) return Promise.reject(document);
+    return document === undefined
+      ? Promise.reject(makeAxiosError(404))
+      : Promise.resolve({ data: document });
   });
+}
 
-  const catalog = {
-    type: "Catalog",
-    links: [
-      { rel: "self", href: "http://geoservice.example/stac/catalog.json" },
-      {
-        rel: "child",
-        href: "http://geoservice.example/stac/chirps3_precipitation_daily/collection.json",
+const child = (href: string) => ({ rel: "child", href });
+const RAIN = "chirps3_precipitation_daily";
+const TEMPERATURE = "era5_land_temperature";
+const HOST = "https://public.example/geo";
+
+const STAC_LAYOUTS: Array<[string, Record<string, unknown>]> = [
+  [
+    "/stac/collections/{id}",
+    {
+      "/stac/catalog.json": {
+        links: [
+          { rel: "self", href: `${HOST}/stac/catalog.json` },
+          child(`${HOST}/stac/collections/${RAIN}`),
+          child(`${HOST}/stac/collections/${TEMPERATURE}/`),
+        ],
       },
-      { rel: "child", href: "http://geoservice.example/stac/collections/era5_land_temperature/" },
-    ],
-  };
+      [`/stac/collections/${RAIN}`]: { id: RAIN },
+      [`/stac/collections/${TEMPERATURE}`]: { id: TEMPERATURE },
+    },
+  ],
+  [
+    "/stac/{id}/collection.json",
+    {
+      "/stac/catalog.json": {
+        links: [
+          child(`${HOST}/stac/${RAIN}/collection.json`),
+          child(`${HOST}/stac/${TEMPERATURE}/collection.json`),
+        ],
+      },
+      [`/stac/${RAIN}/collection.json`]: { id: RAIN },
+      [`/stac/${TEMPERATURE}/collection.json`]: { id: TEMPERATURE },
+    },
+  ],
+  [
+    "/stac/{kind}/{id}/collection.json",
+    {
+      "/stac/catalog.json": {
+        links: [
+          { rel: "root", href: "./catalog.json" },
+          child("./rasters/catalog.json"),
+          child("./tables/catalog.json"),
+        ],
+      },
+      "/stac/rasters/catalog.json": {
+        links: [{ rel: "parent", href: "../catalog.json" }, child(`./${RAIN}/collection.json`)],
+      },
+      // A restricted dataset is linked by geoservice's public address
+      "/stac/tables/catalog.json": {
+        links: [child(`${HOST}/stac/tables/${TEMPERATURE}/collection.json`)],
+      },
+      [`/stac/rasters/${RAIN}/collection.json`]: { id: `rasters/${RAIN}` },
+      [`/stac/tables/${TEMPERATURE}/collection.json`]: { id: `tables/${TEMPERATURE}` },
+    },
+  ],
+];
+const NESTED = STAC_LAYOUTS[2]![1];
 
-  it("follows each child link of the catalogue", async () => {
-    mockGet
-      .mockResolvedValueOnce({ data: catalog })
-      .mockResolvedValueOnce({ data: { id: "chirps3_precipitation_daily" } })
-      .mockResolvedValueOnce({ data: { id: "era5_land_temperature" } });
-
-    const result = await climateService.listCollections();
-
-    expect(result).toEqual({
-      collections: [{ id: "chirps3_precipitation_daily" }, { id: "era5_land_temperature" }],
-    });
-    expect(mockGet).toHaveBeenNthCalledWith(1, "/stac/catalog.json");
-    expect(mockGet).toHaveBeenCalledWith("/stac/chirps3_precipitation_daily/collection.json");
-    expect(mockGet).toHaveBeenCalledWith("/stac/era5_land_temperature/collection.json");
-  });
-
-  it("skips a collection that fails to load", async () => {
-    mockGet
-      .mockResolvedValueOnce({ data: catalog })
-      .mockRejectedValueOnce(makeAxiosError(503))
-      .mockResolvedValueOnce({ data: { id: "era5_land_temperature" } });
-
-    const result = await climateService.listCollections();
-
-    expect(result).toEqual({ collections: [{ id: "era5_land_temperature" }] });
-  });
-
-  it("returns no collections for an empty catalogue", async () => {
-    mockGet.mockResolvedValueOnce({ data: { type: "Catalog", links: [] } });
-
-    expect(await climateService.listCollections()).toEqual({ collections: [] });
-  });
-
-  it("throws a 502 ApiError when the catalogue is unavailable", async () => {
-    mockGet.mockRejectedValueOnce(makeAxiosError(502));
-
-    const err = await expectApiError(climateService.listCollections());
-
-    expect(err.status).toBe(502);
-    expect(err.code).toBe("climate_api_unavailable");
-  });
-});
-
-describe("ClimateService.getCollection", () => {
+describe.each(STAC_LAYOUTS)("STAC collections served at %s", (_layout, documents) => {
   beforeEach(() => {
     mockGet.mockReset();
+    serveStac(documents);
   });
 
-  it("returns the STAC collection on success", async () => {
-    const collection = { type: "Collection", id: "chirps3_precipitation_daily" };
-    mockGet.mockResolvedValueOnce({ data: collection });
+  it("lists every collection under its dataset id", async () => {
+    expect(await climateService.listCollections()).toEqual({
+      collections: [{ id: RAIN }, { id: TEMPERATURE }],
+    });
+  });
 
-    const result = await climateService.getCollection("chirps3_precipitation_daily");
-
-    expect(result).toEqual(collection);
-    expect(mockGet).toHaveBeenCalledWith("/stac/chirps3_precipitation_daily/collection.json");
+  it("gets one collection by dataset id", async () => {
+    expect(await climateService.getCollection(RAIN)).toEqual({ id: RAIN });
   });
 
   it("throws a 404 ApiError when the collection is not published", async () => {
-    mockGet.mockRejectedValueOnce(makeAxiosError(404));
-
     const err = await expectApiError(climateService.getCollection("missing"));
 
     expect(err.status).toBe(404);
     expect(err.code).toBe("collection_not_found");
     expect(err.details).toEqual({ collectionId: "missing" });
   });
+});
 
-  it("throws a 502 ApiError on upstream error", async () => {
-    mockGet.mockRejectedValueOnce(makeAxiosError(502));
+describe("STAC catalog failures", () => {
+  let warn: MockInstance<typeof logger.warn>;
 
-    const err = await expectApiError(climateService.getCollection("x"));
+  beforeEach(() => {
+    mockGet.mockReset();
+    warn = vi.spyOn(logger, "warn").mockReturnValue(logger);
+  });
+
+  it("skips a collection that fails to load and logs a warning", async () => {
+    serveStac({ ...NESTED, [`/stac/rasters/${RAIN}/collection.json`]: makeAxiosError(503) });
+
+    expect(await climateService.listCollections()).toEqual({ collections: [{ id: TEMPERATURE }] });
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(RAIN));
+  });
+
+  it("skips a sub-catalog that fails to load and logs a warning", async () => {
+    serveStac({ ...NESTED, "/stac/tables/catalog.json": makeAxiosError(503) });
+
+    expect(await climateService.listCollections()).toEqual({ collections: [{ id: RAIN }] });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("/stac/tables/catalog.json"));
+  });
+
+  it("ignores links outside the catalog and links back to it", async () => {
+    serveStac({
+      "/stac/catalog.json": { links: [child("./catalog.json"), child("https://other.example/x")] },
+    });
+
+    expect(await climateService.listCollections()).toEqual({ collections: [] });
+    expect(mockGet).toHaveBeenCalledOnce();
+  });
+
+  it("returns no collections for an empty catalogue", async () => {
+    serveStac({ "/stac/catalog.json": { type: "Catalog", links: [] } });
+
+    expect(await climateService.listCollections()).toEqual({ collections: [] });
+  });
+
+  it("throws a 502 ApiError when the catalogue is unavailable", async () => {
+    serveStac({ "/stac/catalog.json": makeAxiosError(502) });
+
+    for (const request of [climateService.listCollections(), climateService.getCollection("x")]) {
+      const err = await expectApiError(request);
+      expect(err.status).toBe(502);
+      expect(err.code).toBe("climate_api_unavailable");
+    }
+  });
+
+  it("throws a 502 ApiError when the collection itself is unavailable", async () => {
+    serveStac({ ...NESTED, [`/stac/rasters/${RAIN}/collection.json`]: makeAxiosError(502) });
+
+    const err = await expectApiError(climateService.getCollection(RAIN));
 
     expect(err.status).toBe(502);
-    expect(err.code).toBe("climate_api_unavailable");
   });
 });
 
