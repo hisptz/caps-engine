@@ -30,8 +30,16 @@ import {
   checkOnboardingSetup,
   climatePipelineRuns,
   onboardingParamsSchema,
+  isDatasetColumn,
+  isPipelineColumn,
+  type OnboardingDatasetColumn,
   type OnboardingParams,
+  type OnboardingPipelineColumn,
 } from "@/shared/templates/chapOnboarding.ts";
+import {
+  listGeoserviceDataSources,
+  type GeoserviceDataSource,
+} from "@/shared/clients/geoserviceDatasets.ts";
 import {
   joinRoles,
   readTemplateState,
@@ -43,7 +51,10 @@ import {
   type TemplatePlan,
   type TemplateState,
 } from "@/shared/templates/plan.ts";
-import { getGeoservicePipeline } from "@/shared/clients/geoservicePipelines.ts";
+import {
+  getGeoservicePipeline,
+  listGeoserviceFeatureCollections,
+} from "@/shared/clients/geoservicePipelines.ts";
 import type {
   CreateFromTemplateBody,
   UpdateTemplateSetupBody,
@@ -66,7 +77,11 @@ export type TemplateLookups = {
   /** The connected instance's name for pipeline names; null when it cannot be read */
   instanceName(routeCode: string): Promise<string | null>;
   geoservicePipelines(ids: string[]): Promise<Record<string, GeoservicePipelineFacts> | null>;
+  /** What Open Geo Service can ingest and the areas it can report on; null when unreachable */
+  climateSources(): Promise<ClimateSourceFacts | null>;
 };
+
+export type ClimateSourceFacts = { dataSources: GeoserviceDataSource[]; collections: string[] };
 
 export type GeoservicePipelineFacts = { live: boolean; plugin: string; tableId: string | null };
 
@@ -166,6 +181,17 @@ export const defaultLookups: TemplateLookups = {
       return null;
     }
   },
+  async climateSources() {
+    try {
+      const [dataSources, collections] = await Promise.all([
+        listGeoserviceDataSources(),
+        listGeoserviceFeatureCollections(),
+      ]);
+      return { dataSources, collections: collections.map(({ id }) => id) };
+    } catch {
+      return null;
+    }
+  },
   async geoservicePipelines(ids) {
     const found: Record<string, GeoservicePipelineFacts> = {};
     try {
@@ -261,9 +287,37 @@ function invalidStepConfigs(plan: TemplatePlan): TemplateIssue[] {
   );
 }
 
+/** A climate column's data source and areas must exist in Open Geo Service. */
+function checkClimateDataset(
+  { dataset }: OnboardingDatasetColumn,
+  index: number,
+  { dataSources, collections }: ClimateSourceFacts
+): TemplateIssue[] {
+  const issues: TemplateIssue[] = [];
+  const source = dataSources.find(({ id }) => id === dataset.datasetId);
+  if (!source) {
+    issues.push({
+      path: `climate.${index}.dataset.datasetId`,
+      message: `Open Geo Service has no data source "${dataset.datasetId}"`,
+    });
+  } else if (source.periodType !== dataset.periodType) {
+    issues.push({
+      path: `climate.${index}.dataset.periodType`,
+      message: `Data source "${dataset.datasetId}" is ${source.periodType}, not ${dataset.periodType}`,
+    });
+  }
+  if (!collections.includes(dataset.collection)) {
+    issues.push({
+      path: `climate.${index}.dataset.collection`,
+      message: `Open Geo Service has no areas called "${dataset.collection}"`,
+    });
+  }
+  return issues;
+}
+
 /** A climate column's pipelines must exist and write where the column reads. */
 function checkClimatePipelines(
-  column: OnboardingParams["climate"][number],
+  column: OnboardingPipelineColumn,
   index: number,
   pipelines: Record<string, GeoservicePipelineFacts>
 ): TemplateIssue[] {
@@ -460,15 +514,19 @@ export class TemplateService {
     ];
     const runs = climatePipelineRuns(params);
     const routeCode = params.disease.pull?.routeCode ?? null;
-    const [dataElementNames, reachable, pulled, instanceName, pipelines] = await Promise.all([
-      this.lookups.dataElementNames(staged),
-      routeCode ? this.lookups.routeReachable(routeCode) : Promise.resolve(true),
-      routeCode ? this.lookups.pulledFromInstance(routeCode) : Promise.resolve(null),
-      routeCode ? this.lookups.instanceName(routeCode) : Promise.resolve(null),
-      runs.length > 0
-        ? this.lookups.geoservicePipelines(runs.map((r) => r.pipelineId))
-        : Promise.resolve({} as Record<string, GeoservicePipelineFacts>),
-    ]);
+    const [dataElementNames, reachable, pulled, instanceName, pipelines, sources] =
+      await Promise.all([
+        this.lookups.dataElementNames(staged),
+        routeCode ? this.lookups.routeReachable(routeCode) : Promise.resolve(true),
+        routeCode ? this.lookups.pulledFromInstance(routeCode) : Promise.resolve(null),
+        routeCode ? this.lookups.instanceName(routeCode) : Promise.resolve(null),
+        runs.length > 0
+          ? this.lookups.geoservicePipelines(runs.map((r) => r.pipelineId))
+          : Promise.resolve({} as Record<string, GeoservicePipelineFacts>),
+        params.climate.some(isDatasetColumn)
+          ? this.lookups.climateSources()
+          : Promise.resolve({ dataSources: [], collections: [] }),
+      ]);
 
     if (!dataElementNames) {
       warnings.push({ path: "", message: "Could not check the data elements in staging" });
@@ -504,14 +562,20 @@ export class TemplateService {
         message: `${params.disease.dataItemId} is not pulled from this instance. Map it under Settings › Connected instances › Mappings.`,
       });
     }
-    if (pipelines === null) {
+    if (pipelines === null || sources === null) {
       warnings.push({
         path: "climate",
-        message: "Could not reach Open Geo Service to check the climate pipelines",
+        message: "Could not reach Open Geo Service to check the climate columns",
       });
-    } else {
+    }
+    if (sources) {
       params.climate.forEach((column, i) => {
-        errors.push(...checkClimatePipelines(column, i, pipelines));
+        if (isDatasetColumn(column)) errors.push(...checkClimateDataset(column, i, sources));
+      });
+    }
+    if (pipelines) {
+      params.climate.forEach((column, i) => {
+        if (isPipelineColumn(column)) errors.push(...checkClimatePipelines(column, i, pipelines));
       });
       for (const run of runs) {
         const facts = pipelines[run.pipelineId];
@@ -575,7 +639,7 @@ export class TemplateService {
             ...plan.workflow,
             nextRunAt: nextRunAt(plan.workflow.cronExpr),
             template,
-            templateParams: params as Prisma.InputJsonObject,
+            templateParams: params,
           },
         });
         const state: TemplateState = { pipelines: {}, joins: {} };
@@ -587,7 +651,7 @@ export class TemplateService {
         }
         await tx.workflow.update({
           where: { id: workflow.id },
-          data: { templateState: state as Prisma.InputJsonObject },
+          data: { templateState: state },
         });
         return workflow.id;
       });
@@ -688,7 +752,7 @@ export class TemplateService {
           data: {
             ...plan.workflow,
             nextRunAt: nextRunAt(plan.workflow.cronExpr),
-            templateParams: params as Prisma.InputJsonObject,
+            templateParams: params,
           },
         });
 
@@ -733,7 +797,7 @@ export class TemplateService {
 
         await tx.workflow.update({
           where: { id: workflowId },
-          data: { templateState: state as Prisma.InputJsonObject },
+          data: { templateState: state },
         });
       });
     } catch (err) {

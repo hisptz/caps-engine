@@ -74,7 +74,7 @@ describe("columns", () => {
 });
 
 describe("fetchColumnObservations", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => vi.resetAllMocks());
 
   it("reads DHIS2 columns from analytics and climate from Open Geo Service tables", async () => {
     dhisGet.mockResolvedValueOnce({
@@ -130,5 +130,105 @@ describe("fetchColumnObservations", () => {
       orgUnits: ["ouA"],
     });
     expect(dhisGet).not.toHaveBeenCalled();
+  });
+
+  it("says which org units the areas do not cover", async () => {
+    tableGet.mockResolvedValue({
+      data: { items: [{ feature_id: "ouA", period: "2024-01", value: 1 }] },
+    });
+    const ctx = buildMockContext();
+    const read = (orgUnits: string[]) =>
+      fetchColumnObservations({
+        ctx,
+        columns: [rainfall],
+        periods: ["202401"],
+        periodType: "MONTHLY",
+        orgUnits,
+      });
+
+    await read(["ouA"]);
+    expect(ctx.log).not.toHaveBeenCalledWith("WARN", expect.anything(), expect.anything());
+
+    await read(["ouA", "ouB"]);
+    expect(ctx.log).toHaveBeenCalledWith(
+      "WARN",
+      expect.stringContaining('no values for 1 of 2 org units. Check that the areas "districts"'),
+      { column: "rainfall", orgUnits: ["ouB"] }
+    );
+  });
+
+  it("rolls daily values up to whole weeks, leaving out one with a missing day", async () => {
+    const day = (n: number) => `2024-01-${String(n).padStart(2, "0")}`;
+    tableGet.mockResolvedValue({
+      data: {
+        items: [
+          ...Array.from({ length: 7 }, (_, i) => ({
+            feature_id: "ouA",
+            period: day(i + 1),
+            value: i + 1,
+          })),
+          // 2024W2 lacks its Sunday
+          ...Array.from({ length: 6 }, (_, i) => ({
+            feature_id: "ouA",
+            period: day(i + 8),
+            value: 5,
+          })),
+        ],
+      },
+    });
+    const read = (dailyRollup: "sum" | "mean") =>
+      fetchColumnObservations({
+        ctx: buildMockContext(),
+        columns: [
+          {
+            name: "rainfall",
+            source: { kind: "geoservice", tableId: "daily", collection: "districts", dailyRollup },
+          },
+        ],
+        periods: ["2024W1", "2024W2"],
+        periodType: "WEEKLY",
+        orgUnits: ["ouA"],
+      });
+
+    expect(await read("sum")).toEqual([
+      { featureName: "rainfall", orgUnit: "ouA", period: "2024W1", value: 28 },
+    ]);
+    expect(await read("mean")).toEqual([
+      { featureName: "rainfall", orgUnit: "ouA", period: "2024W1", value: 4 },
+    ]);
+    // to the last day of the last week, not its Monday
+    expect(tableGet).toHaveBeenCalledWith("tables/daily/rows", {
+      params: { collection: "districts", start: "2024-01-01", end: "2024-01-14", format: "json" },
+    });
+  });
+
+  it("reads years of daily values in parts that neither overlap nor leave gaps", async () => {
+    tableGet.mockResolvedValue({ data: { items: [] } });
+    await fetchColumnObservations({
+      ctx: buildMockContext(),
+      columns: [
+        {
+          name: "rainfall",
+          source: {
+            kind: "geoservice",
+            tableId: "daily",
+            collection: "districts",
+            dailyRollup: "sum",
+          },
+        },
+      ],
+      periods: ["202301", "202412"],
+      periodType: "MONTHLY",
+      orgUnits: ["ouA"],
+    });
+    expect(
+      tableGet.mock.calls.map(([, config]) => {
+        const { start, end } = (config as { params: { start: string; end: string } }).params;
+        return [start, end];
+      })
+    ).toEqual([
+      ["2023-01-01", "2024-01-01"],
+      ["2024-01-02", "2024-12-31"],
+    ]);
   });
 });

@@ -50,7 +50,7 @@ describe("chap-dataset-create helpers", () => {
       assertEveryColumnHasValues(columns, [
         { featureName: "disease_cases", orgUnit: "ouA", period: "202401", value: 1 },
       ])
-    ).toThrow(/rainfall \(Open Geo Service table era5-precip\)/);
+    ).toThrow(/rainfall \(Open Geo Service table era5-precip, areas "districts"\)/);
   });
 
   it("sends data sources only for columns with a DHIS2 data element", () => {
