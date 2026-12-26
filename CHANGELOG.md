@@ -1,3 +1,9 @@
+## [3.8.1](https://github.com/hisptz/caps-engine/compare/v3.8.0...v3.8.1) (2026-12-26)
+
+### Bug Fixes
+
+- Enhance CHAP onboarding with new geoservice handlers and dataset ingestion ([c6078ea](https://github.com/hisptz/caps-engine/commit/c6078ea1cdba60c0ce16abdd3667958810a728f0))
+
 # [3.8.0](https://github.com/hisptz/caps-engine/compare/v3.7.0...v3.8.0) (2026-12-26)
 
 ### Features
