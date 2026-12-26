@@ -11,7 +11,7 @@ export const pullPeriodTypeSchema = z.enum(["WEEKLY", "MONTHLY"]);
 
 export type PullPeriodType = z.infer<typeof pullPeriodTypeSchema>;
 
-const PERIOD_ID_PATTERNS: Record<PullPeriodType, RegExp> = {
+export const PERIOD_ID_PATTERNS: Record<PullPeriodType, RegExp> = {
   MONTHLY: /^\d{4}(0[1-9]|1[0-2])$/,
   WEEKLY: /^\d{4}W(0?[1-9]|[1-4]\d|5[0-3])$/,
 };

@@ -24,6 +24,8 @@ type RunOverrides = {
   check?: unknown;
   targetGroup?: { members: { pipelineId: string }[] };
   onCheckError?: ConnectorCheckErrorPolicy;
+  requiresApproval?: boolean;
+  decidedAt?: Date | null;
 };
 
 function buildRun(overrides: RunOverrides = {}) {
@@ -32,6 +34,7 @@ function buildRun(overrides: RunOverrides = {}) {
     status: overrides.status ?? ConnectorRunStatus.WAITING,
     sourceStatus: PipelineExecutionStatus.COMPLETED,
     sourceExecutionId: SOURCE_EXECUTION_ID,
+    decidedAt: overrides.decidedAt ?? null,
     connector: {
       id: "connector-1",
       name: "Notify on alerts",
@@ -44,6 +47,7 @@ function buildRun(overrides: RunOverrides = {}) {
       targetGroup: overrides.targetGroup ?? null,
       otherwiseGroup: null,
       onCheckError: overrides.onCheckError ?? ConnectorCheckErrorPolicy.OTHERWISE,
+      requiresApproval: overrides.requiresApproval ?? false,
     },
     sourceExecution: {
       id: SOURCE_EXECUTION_ID,
@@ -116,6 +120,53 @@ describe("ConnectorEvaluator", () => {
       where: { id: CONNECTOR_RUN_ID },
       data: { targetExecutionId: TARGET_EXECUTION_ID },
     });
+  });
+
+  it("waits for approval instead of deciding when the connector requires it", async () => {
+    prisma.connectorRun.findUnique.mockResolvedValue(buildRun({ requiresApproval: true }));
+
+    await evaluator.handle(CONNECTOR_RUN_ID);
+
+    expect(prisma.connectorRun.updateMany).toHaveBeenCalledWith({
+      where: { id: CONNECTOR_RUN_ID, status: ConnectorRunStatus.WAITING },
+      data: {
+        status: ConnectorRunStatus.AWAITING_APPROVAL,
+        awaitingApprovalSince: expect.any(Date),
+      },
+    });
+    expect(prisma.executionLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        executionId: SOURCE_EXECUTION_ID,
+        message: 'Connector "Notify on alerts" is waiting for approval',
+      }),
+    });
+    expect(prisma.pipelineExecution.create).not.toHaveBeenCalled();
+  });
+
+  it("decides as usual once approved", async () => {
+    prisma.connectorRun.findUnique.mockResolvedValue(
+      buildRun({ requiresApproval: true, decidedAt: new Date() })
+    );
+
+    await evaluator.handle(CONNECTOR_RUN_ID);
+
+    expect(prisma.connectorRun.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: ConnectorRunStatus.FIRED }),
+      })
+    );
+    expect(prisma.pipelineExecution.create).toHaveBeenCalled();
+  });
+
+  it("ignores a run that is waiting for approval (not yet approved)", async () => {
+    prisma.connectorRun.findUnique.mockResolvedValue(
+      buildRun({ requiresApproval: true, status: ConnectorRunStatus.AWAITING_APPROVAL })
+    );
+
+    await evaluator.handle(CONNECTOR_RUN_ID);
+
+    expect(prisma.connectorRun.updateMany).not.toHaveBeenCalled();
+    expect(prisma.pipelineExecution.create).not.toHaveBeenCalled();
   });
 
   it("ends NOT_MET when the rule is false and starts nothing", async () => {

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { datasetColumnsSchema } from "@/services/worker/utils/datasetColumns.ts";
 
 const trainingPeriodSchema = z
   .object({
@@ -15,6 +16,7 @@ export const predictionTriggerConfigSchema = z.object({
   predictionSetupId: z.number().int().positive(),
   name: z.string().min(1),
   period: trainingPeriodSchema,
+  columns: datasetColumnsSchema.optional(),
 });
 
 export type PredictionTriggerConfig = z.infer<typeof predictionTriggerConfigSchema>;

@@ -44,7 +44,10 @@ function describeCheck(result: ConnectorCheckResult): string {
   return `${result.completeness}% of the values are in DHIS2 (${result.found} of ${result.expected}; needs ${result.minCompleteness}%)`;
 }
 
-type EndedStatus = Exclude<ConnectorRunStatus, typeof ConnectorRunStatus.WAITING>;
+type EndedStatus = Exclude<
+  ConnectorRunStatus,
+  typeof ConnectorRunStatus.WAITING | typeof ConnectorRunStatus.AWAITING_APPROVAL
+>;
 
 // ============================================================
 // Connector evaluator
@@ -92,6 +95,11 @@ export class ConnectorEvaluator {
 
     if (!connector.isActive) {
       await this.end(prisma, run, ConnectorRunStatus.CANCELLED, "Connector was deactivated");
+      return;
+    }
+
+    if (connector.requiresApproval && !run.decidedAt) {
+      await this.awaitApproval(prisma, run);
       return;
     }
 
@@ -271,6 +279,27 @@ export class ConnectorEvaluator {
         `[connector-evaluator] Connector fired connectorRunId=${run.id} started=${started.join(",")}`
       );
     });
+  }
+
+  /** Park the run until a person approves or stops it through the API. */
+  private async awaitApproval(
+    prisma: PrismaClient,
+    run: { id: string; sourceExecutionId: string; connector: { name: string } }
+  ): Promise<void> {
+    await prisma.$transaction(async (tx) => {
+      const parked = await tx.connectorRun.updateMany({
+        where: { id: run.id, status: ConnectorRunStatus.WAITING },
+        data: { status: ConnectorRunStatus.AWAITING_APPROVAL, awaitingApprovalSince: new Date() },
+      });
+      if (parked.count === 0) return;
+      await this.logOnSource(
+        tx,
+        run.sourceExecutionId,
+        "INFO",
+        `Connector "${run.connector.name}" is waiting for approval`
+      );
+    });
+    logger.info(`[connector-evaluator] Connector run awaiting approval connectorRunId=${run.id}`);
   }
 
   private async end(

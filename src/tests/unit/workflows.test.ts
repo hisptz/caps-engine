@@ -55,6 +55,13 @@ describe("deriveWorkflowRunStatus", () => {
     expect(deriveWorkflowRunStatus([COMPLETED], 1)).toBe(WorkflowRunStatus.RUNNING);
   });
 
+  it("waits for approval when only an approval is left", () => {
+    expect(deriveWorkflowRunStatus([COMPLETED], 0, 1)).toBe(WorkflowRunStatus.AWAITING_APPROVAL);
+    // Something still running or deciding comes first
+    expect(deriveWorkflowRunStatus([COMPLETED, RUNNING], 0, 1)).toBe(WorkflowRunStatus.RUNNING);
+    expect(deriveWorkflowRunStatus([COMPLETED], 1, 1)).toBe(WorkflowRunStatus.RUNNING);
+  });
+
   it("is FAILED, then CANCELLED, then COMPLETED once everything ended", () => {
     expect(deriveWorkflowRunStatus([COMPLETED, FAILED, CANCELLED], 0)).toBe(
       WorkflowRunStatus.FAILED

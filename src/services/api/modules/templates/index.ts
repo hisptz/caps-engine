@@ -52,7 +52,10 @@ export const templatesModule = new Elysia({ tags: ["Templates"] })
           "Create the workflow, its pipelines and steps, and how they connect. With a backfill range, run it once over that range straight away.",
         operationId: "createWorkflowFromTemplate",
         responses: {
-          "201": { description: "Created workflow, with the backfill run if one was started" },
+          "201": {
+            description:
+              "Created workflow, with the run started for it (backfill or `start`), if any",
+          },
           "400": { description: "Invalid backfill range" },
           "404": { description: "Template not found" },
           "409": { description: "A workflow or pipeline with that name already exists" },

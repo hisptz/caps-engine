@@ -1,3 +1,9 @@
+# [3.7.0](https://github.com/hisptz/caps-engine/compare/v3.6.0...v3.7.0) (2026-12-21)
+
+### Features
+
+- add approval workflow for connector runs and enhance dataset handling ([5e98cb3](https://github.com/hisptz/caps-engine/commit/5e98cb37c1dfcec98949acc2cfdb4f5351612508))
+
 # [3.6.0](https://github.com/hisptz/caps-engine/compare/v3.5.2...v3.6.0) (2026-12-21)
 
 ### Features

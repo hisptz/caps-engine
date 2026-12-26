@@ -19,4 +19,7 @@ export enum Handlers {
   DHIS2_NOTIFY = "dhis2-notify",
   DHIS2_DATA_CHECK = "dhis2-data-check",
   GEOSERVICE_PIPELINE_RUN = "ocs-pipeline-run",
+  CHAP_DATASET_CREATE = "chap-dataset-create",
+  CHAP_EVALUATION_CREATE = "chap-evaluation-create",
+  CHAP_EVALUATION_POLL = "chap-evaluation-poll",
 }

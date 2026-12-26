@@ -51,6 +51,7 @@ const lookups = {
     async () => [{ id: "era5.precip", periodType: "daily" }]
   ),
   instanceName: vi.fn<(routeCode: string) => Promise<string | null>>(async () => "HMIS"),
+  geoservicePipelines: vi.fn(async () => ({})),
 };
 
 let prisma: PrismaClient;

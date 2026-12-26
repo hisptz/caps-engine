@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { z } from "zod";
 import { Handlers } from "@/services/worker/constants/handlers.ts";
 import {
@@ -16,6 +15,25 @@ import {
   SOURCE_ROUTE_CODE_PREFIX,
 } from "@/shared/constants/sourceRoutes.ts";
 import { cronExprSchema } from "@/shared/utils/cron.ts";
+import {
+  listWords,
+  plural,
+  type PlannedJoin,
+  type PlannedPipeline,
+  type PlannedStep,
+  type TemplateIssue,
+  type TemplatePlan,
+} from "@/shared/templates/plan.ts";
+
+export {
+  stepsFingerprint,
+  type PlannedJoin,
+  type PlannedPipeline,
+  type PlannedStep,
+  type TemplateIssue,
+  type TemplatePlan,
+  type TemplateState,
+} from "@/shared/templates/plan.ts";
 
 // ============================================================
 // Template: Climate → Prediction
@@ -67,11 +85,8 @@ export function diseaseTargets(disease: ClimatePredictionParams["disease"]): str
 }
 
 const predictionSchema = z.object({
-  /** CHAP prediction setup; its org units, period type and inputs drive the workflow */
   predictionSetupId: z.number().int().positive(),
-  /** Periods to predict ahead */
   periodsAhead: z.number().int().min(1).max(52).default(3),
-  /** Modellers told when a prediction has run */
   notify: dhis2RecipientsSchema.default({ users: [], userGroups: [] }),
 });
 
@@ -168,34 +183,6 @@ export type TemplatePredictionSetup = {
  */
 export type PipelineRole = "climate" | "disease" | "prediction";
 
-export type PlannedStep = {
-  name: string;
-  description: string;
-  handlerKey: Handlers;
-  handlerConfig: Record<string, unknown>;
-};
-
-export type PlannedPipeline = {
-  role: PipelineRole;
-  name: string;
-  description: string;
-  /** Who is told when the pipeline fails; none when empty */
-  onFailure: Dhis2Recipients;
-  steps: PlannedStep[];
-};
-
-/** How the data pipelines lead to the pipeline after them */
-export type PlannedJoin =
-  | { kind: "merge"; name: string; sources: PipelineRole[]; target: PipelineRole }
-  | { kind: "connector"; name: string; source: PipelineRole; target: PipelineRole };
-
-export type TemplatePlan = {
-  workflow: { name: string; description: string | null; cronExpr: string | null };
-  pipelines: PlannedPipeline[];
-  /** Null when there is only one pipeline, or the data pipelines run side by side alone */
-  join: PlannedJoin | null;
-};
-
 /** Names looked up outside the plan, for pipeline and step names. */
 export type TemplateNames = {
   /** The connected instance's name, e.g. "HMIS" */
@@ -203,8 +190,6 @@ export type TemplateNames = {
   /** Staging data element names by id, for naming climate variables and pulled data */
   dataElementNames?: Record<string, string>;
 };
-
-export type TemplateIssue = { path: string; message: string };
 
 /** CHAP stores the period type as "month"/"week"; null when it is something else. */
 export function setupPeriodType(setup: TemplatePredictionSetup): "WEEKLY" | "MONTHLY" | null {
@@ -371,9 +356,6 @@ function orgUnitSelection(
 
 const DEFAULT_IMPORT = { importStrategy: "CREATE_AND_UPDATE" };
 
-const plural = (count: number, one: string, many = `${one}s`) =>
-  `${count} ${count === 1 ? one : many}`;
-
 /** "the last complete week", "the last 12 complete months": the current period is left out */
 function recentPhrase(params: ClimatePredictionParams): string {
   const unit = params.periodType === "WEEKLY" ? "week" : "month";
@@ -391,12 +373,6 @@ function orgUnitPhrase(params: ClimatePredictionParams, setup: TemplatePredictio
   }
   if (level) return `every org unit at level ${level}`;
   return plural(ids.length, "chosen org unit");
-}
-
-/** "rainfall", "rainfall and temperature", "rainfall, humidity and temperature" */
-function listWords(words: string[]): string {
-  if (words.length <= 1) return words.join("");
-  return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
 /** The connected instance's name, or its route code without the prefix: "caps-src-hmis" → "HMIS" */
@@ -673,6 +649,7 @@ export function buildClimatePredictionPlan(
   let join: PlannedJoin | null = null;
   if (final && data.length === 2) {
     join = {
+      key: "data",
       kind: "merge",
       name: `Wait for climate data and ${pulled}, then ${next}`,
       sources: data.map((p) => p.role),
@@ -680,6 +657,7 @@ export function buildClimatePredictionPlan(
     };
   } else if (final && data.length === 1) {
     join = {
+      key: "data",
       kind: "connector",
       name: `After ${data[0]!.role === "climate" ? "climate data" : pulled}, ${next}`,
       source: data[0]!.role,
@@ -694,33 +672,7 @@ export function buildClimatePredictionPlan(
       cronExpr: params.cronExpr,
     },
     pipelines,
+    joins: join ? [join] : [],
     join,
   };
 }
-
-/** Identifies a pipeline's steps, to notice when someone has changed them by hand. */
-export function stepsFingerprint(
-  steps: { name: string; handlerKey: string; handlerConfig: unknown }[]
-): string {
-  const stable = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(stable);
-    if (value && typeof value === "object") {
-      return Object.fromEntries(
-        Object.entries(value as Record<string, unknown>)
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([k, v]) => [k, stable(v)])
-      );
-    }
-    return value;
-  };
-  return createHash("sha256")
-    .update(JSON.stringify(steps.map((s) => [s.name, s.handlerKey, stable(s.handlerConfig ?? {})])))
-    .digest("hex")
-    .slice(0, 16);
-}
-
-/** What a created workflow remembers about the pipelines and join it was given. */
-export type TemplateState = {
-  pipelines: Partial<Record<PipelineRole, { id: string; fingerprint: string }>>;
-  join: { kind: "merge" | "connector"; id: string } | null;
-};

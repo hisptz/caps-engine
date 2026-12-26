@@ -7,13 +7,22 @@ import {
   groupMembersSelect,
   type ConnectorEdge,
 } from "@/shared/pipeline/connectors.ts";
+import { enqueueOutboxMessage } from "@/shared/pipeline/outbox.ts";
+import { QUEUES } from "@/services/worker/constants/monitor.ts";
+import type { ConnectorJobMessage } from "@/shared/pipeline/finishExecution.ts";
 import { findPipelineLoop } from "@/services/api/utils/pipeline/graph.ts";
 import type {
+  ConnectorRunDecisionBody,
   CreateConnectorBody,
   ListConnectorRunsQuery,
   ListConnectorsQuery,
   UpdateConnectorBody,
 } from "@/services/api/modules/connectors/model.ts";
+
+const UNDECIDED_RUN_STATUSES: ConnectorRunStatus[] = [
+  ConnectorRunStatus.WAITING,
+  ConnectorRunStatus.AWAITING_APPROVAL,
+];
 
 function isPrismaNotFound(err: unknown): boolean {
   return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2025";
@@ -36,7 +45,6 @@ const connectorInclude = {
   targetGroup: groupRef,
   otherwiseGroup: groupRef,
   _count: { select: { runs: true } },
-  // The latest decision, so a list can show whether the connector last started its target
   runs: {
     orderBy: { createdAt: "desc" },
     take: 1,
@@ -157,6 +165,7 @@ export class ConnectorService {
         onCheckError: body.onCheckError,
         inputMapping: body.inputMapping,
         delayMinutes: body.delayMinutes,
+        requiresApproval: body.requiresApproval,
         isActive: body.isActive,
       },
       include: connectorInclude,
@@ -217,6 +226,7 @@ export class ConnectorService {
           onCheckError: body.onCheckError,
           inputMapping: body.inputMapping,
           delayMinutes: body.delayMinutes,
+          requiresApproval: body.requiresApproval,
           isActive: body.isActive,
         },
         include: connectorInclude,
@@ -267,14 +277,14 @@ export class ConnectorService {
     };
   }
 
-  /** Stop a connector run that has not been decided yet (e.g. still in its delay). */
+  /** Stop a connector run that has not been decided yet (in its delay, or waiting for approval). */
   async cancelConnectorRun(id: string) {
     const run = await apiDb.connectorRun.findUnique({ where: { id }, select: { status: true } });
     if (!run) {
       throw notFound("Connector run not found", ApiErrorCode.CONNECTOR_RUN_NOT_FOUND);
     }
     const updated = await apiDb.connectorRun.updateMany({
-      where: { id, status: ConnectorRunStatus.WAITING },
+      where: { id, status: { in: UNDECIDED_RUN_STATUSES } },
       data: {
         status: ConnectorRunStatus.CANCELLED,
         reason: "Cancelled via API",
@@ -288,6 +298,89 @@ export class ConnectorService {
       );
     }
     return { connectorRunId: id, status: ConnectorRunStatus.CANCELLED };
+  }
+
+  async approveConnectorRun(id: string, body: ConnectorRunDecisionBody) {
+    const now = new Date();
+    const approved = await apiDb.$transaction(async (tx) => {
+      const updated = await tx.connectorRun.updateMany({
+        where: { id, status: ConnectorRunStatus.AWAITING_APPROVAL },
+        data: {
+          status: ConnectorRunStatus.WAITING,
+          checkAt: now,
+          decidedAt: now,
+          decidedBy: body.decidedBy ?? null,
+          decisionNote: body.note ?? null,
+        },
+      });
+      if (updated.count === 0) return false;
+      const run = await tx.connectorRun.findUniqueOrThrow({
+        where: { id },
+        select: { sourceExecutionId: true, connector: { select: { name: true } } },
+      });
+      await tx.executionLog.create({
+        data: {
+          executionId: run.sourceExecutionId,
+          level: "INFO",
+          message: `Connector "${run.connector.name}" approved${body.decidedBy ? ` by ${body.decidedBy}` : ""}${body.note ? `: ${body.note}` : ""}`,
+          metadata: { connectorRunId: id },
+        },
+      });
+      await enqueueOutboxMessage(tx, {
+        destination: QUEUES.PIPELINE_CONNECTORS,
+        availableAt: now,
+        payload: { connectorRunId: id } satisfies ConnectorJobMessage,
+      });
+      return true;
+    });
+    if (!approved) await this.throwNotAwaitingApproval(id);
+    return { connectorRunId: id, status: ConnectorRunStatus.WAITING };
+  }
+
+  /** Stop a run waiting for approval: nothing is started, on either path. */
+  async rejectConnectorRun(id: string, body: ConnectorRunDecisionBody) {
+    const now = new Date();
+    const reason = `Stopped${body.decidedBy ? ` by ${body.decidedBy}` : ""}${body.note ? `: ${body.note}` : ""}`;
+    const rejected = await apiDb.$transaction(async (tx) => {
+      const updated = await tx.connectorRun.updateMany({
+        where: { id, status: ConnectorRunStatus.AWAITING_APPROVAL },
+        data: {
+          status: ConnectorRunStatus.REJECTED,
+          reason,
+          evaluatedAt: now,
+          decidedAt: now,
+          decidedBy: body.decidedBy ?? null,
+          decisionNote: body.note ?? null,
+        },
+      });
+      if (updated.count === 0) return false;
+      const run = await tx.connectorRun.findUniqueOrThrow({
+        where: { id },
+        select: { sourceExecutionId: true, connector: { select: { name: true } } },
+      });
+      await tx.executionLog.create({
+        data: {
+          executionId: run.sourceExecutionId,
+          level: "INFO",
+          message: `Connector "${run.connector.name}": ${reason}`,
+          metadata: { connectorRunId: id },
+        },
+      });
+      return true;
+    });
+    if (!rejected) await this.throwNotAwaitingApproval(id);
+    return { connectorRunId: id, status: ConnectorRunStatus.REJECTED };
+  }
+
+  private async throwNotAwaitingApproval(id: string): Promise<never> {
+    const run = await apiDb.connectorRun.findUnique({ where: { id }, select: { status: true } });
+    if (!run) {
+      throw notFound("Connector run not found", ApiErrorCode.CONNECTOR_RUN_NOT_FOUND);
+    }
+    throw conflict(
+      `Connector run is ${run.status.toLowerCase()}, not waiting for approval`,
+      ApiErrorCode.CONNECTOR_RUN_INVALID_STATE
+    );
   }
 
   private async resolveEdges(

@@ -19,11 +19,14 @@ import { dhis2AnalyticsRunConfigSchema } from "@/services/worker/services/handle
 describe("handler catalog", () => {
   it("lists all registered handlers with display metadata", () => {
     const handlers = listHandlerDescriptors();
-    expect(handlers).toHaveLength(17);
+    expect(handlers).toHaveLength(20);
     const keys = handlers.map((h) => h.key).sort();
     expect(keys).toEqual(
       [
         "alert-generation",
+        "chap-dataset-create",
+        "chap-evaluation-create",
+        "chap-evaluation-poll",
         "open-climate-service-sync",
         "climate-openeo-create",
         "climate-openeo-download",

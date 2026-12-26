@@ -9,15 +9,22 @@ vi.mock("@/services/worker/utils/chap.ts", () => ({
   getJobStatus: vi.fn(),
   getJobDescription: vi.fn(),
   getJobLogTail: vi.fn(),
+  getJobDatabaseResult: vi.fn(),
 }));
 
-import { getJobDescription, getJobLogTail, getJobStatus } from "@/services/worker/utils/chap.ts";
+import {
+  getJobDatabaseResult,
+  getJobDescription,
+  getJobLogTail,
+  getJobStatus,
+} from "@/services/worker/utils/chap.ts";
 import { predictionPoll } from "@/services/worker/services/handlers/predictionPoll/index.ts";
 import { StepPermanentError, StepWaitingError } from "@/services/worker/types/service.ts";
 
 const mockGetJobStatus = vi.mocked(getJobStatus);
 const mockGetJobDescription = vi.mocked(getJobDescription);
 const mockGetJobLogTail = vi.mocked(getJobLogTail);
+const mockGetJobDatabaseResult = vi.mocked(getJobDatabaseResult);
 
 function waitingContext(overrides: Parameters<typeof buildMockContext>[0] = {}) {
   return buildMockContext({
@@ -62,6 +69,50 @@ describe("predictionPoll", () => {
       result: "pred-42",
       predictionSetupId: null,
     });
+  });
+
+  it("reads the created row's id with readResult", async () => {
+    mockGetJobStatus.mockResolvedValueOnce("SUCCESS");
+    mockGetJobDescription.mockResolvedValueOnce(null);
+    mockGetJobDatabaseResult.mockResolvedValueOnce(42);
+    const ctx = buildMockContext({
+      input: { jobId: "job-1" },
+      handlerConfig: { readResult: true },
+      tasks: { startTask: vi.fn().mockResolvedValue(buildMockTaskHandle()) },
+    });
+
+    await expect(predictionPoll.execute(ctx)).resolves.toMatchObject({
+      jobId: "job-1",
+      status: "SUCCESS",
+      datasetId: 42,
+    });
+    expect(mockGetJobDatabaseResult).toHaveBeenCalledWith("job-1");
+  });
+
+  it("does not read the created row without readResult", async () => {
+    mockGetJobStatus.mockResolvedValueOnce("SUCCESS");
+    mockGetJobDescription.mockResolvedValueOnce(null);
+    const ctx = buildMockContext({
+      input: { jobId: "job-1" },
+      tasks: { startTask: vi.fn().mockResolvedValue(buildMockTaskHandle()) },
+    });
+
+    const output = await predictionPoll.execute(ctx);
+    expect(output).not.toHaveProperty("datasetId");
+    expect(mockGetJobDatabaseResult).not.toHaveBeenCalled();
+  });
+
+  it("fails permanently when the created row cannot be read", async () => {
+    mockGetJobStatus.mockResolvedValueOnce("SUCCESS");
+    mockGetJobDescription.mockResolvedValueOnce(null);
+    mockGetJobDatabaseResult.mockRejectedValueOnce(new Error("400"));
+    const ctx = buildMockContext({
+      input: { jobId: "job-1" },
+      handlerConfig: { readResult: true },
+      tasks: { startTask: vi.fn().mockResolvedValue(buildMockTaskHandle()) },
+    });
+
+    await expect(predictionPoll.execute(ctx)).rejects.toBeInstanceOf(StepPermanentError);
   });
 
   it("fails permanently when CHAP reports FAILURE, with the CHAP log tail", async () => {

@@ -41,7 +41,7 @@ export const WorkflowRunStatus = {
   COMPLETED: "COMPLETED",
   FAILED: "FAILED",
   CANCELLED: "CANCELLED",
-  /** Nothing started: every first pipeline was skipped */
+  AWAITING_APPROVAL: "AWAITING_APPROVAL",
   SKIPPED: "SKIPPED",
 } as const;
 export type WorkflowRunStatus = (typeof WorkflowRunStatus)[keyof typeof WorkflowRunStatus];
@@ -63,17 +63,19 @@ export function mergeEdges(
 
 /**
  * A run is RUNNING while any of its executions is active or a connector or merge is still
- * waiting to decide; then FAILED if any execution failed, CANCELLED if any was cancelled,
- * else COMPLETED.
+ * waiting to decide; AWAITING_APPROVAL when the only thing left is a connector waiting for a
+ * person; then FAILED if any execution failed, CANCELLED if any was cancelled, else COMPLETED.
  */
 export function deriveWorkflowRunStatus(
   executionStatuses: PipelineExecutionStatus[],
-  waitingDecisions: number
+  waitingDecisions: number,
+  awaitingApproval = 0
 ): WorkflowRunStatus {
   if (executionStatuses.length === 0) return WorkflowRunStatus.SKIPPED;
   if (waitingDecisions > 0 || executionStatuses.some((s) => ACTIVE.has(s))) {
     return WorkflowRunStatus.RUNNING;
   }
+  if (awaitingApproval > 0) return WorkflowRunStatus.AWAITING_APPROVAL;
   if (executionStatuses.includes(PipelineExecutionStatus.FAILED)) return WorkflowRunStatus.FAILED;
   if (executionStatuses.includes(PipelineExecutionStatus.CANCELLED)) {
     return WorkflowRunStatus.CANCELLED;

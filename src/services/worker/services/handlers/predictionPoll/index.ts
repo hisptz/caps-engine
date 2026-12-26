@@ -3,7 +3,12 @@ import {
   StepWaitingError,
   type StepHandler,
 } from "@/services/worker/types/service.ts";
-import { getJobDescription, getJobLogTail, getJobStatus } from "@/services/worker/utils/chap.ts";
+import {
+  getJobDatabaseResult,
+  getJobDescription,
+  getJobLogTail,
+  getJobStatus,
+} from "@/services/worker/utils/chap.ts";
 import { predictionPollConfigSchema } from "./schemas/config.ts";
 
 export const CHAP_SUCCESS_STATUS = "SUCCESS";
@@ -47,7 +52,8 @@ function withLogTail(message: string, logTail: string | null): string {
  * { jobId: string; predictionSetupId?: number }
  *
  * Output:
- * { jobId: string; status: string; result: string | null; predictionSetupId: number | null }
+ * { jobId: string; status: string; result: string | null; predictionSetupId: number | null;
+ *   datasetId?: number }   (datasetId with `readResult`: the row the job created)
  */
 export const predictionPoll: StepHandler = {
   async execute(ctx) {
@@ -61,7 +67,7 @@ export const predictionPoll: StepHandler = {
       );
     }
 
-    const { polling } = predictionPollConfigSchema.parse(ctx.handlerConfig ?? {});
+    const { polling, readResult } = predictionPollConfigSchema.parse(ctx.handlerConfig ?? {});
     const state = (ctx.waitState ?? {}) as WaitState;
     const checks = (state.checks ?? 0) + 1;
     const since = ctx.stepExecution.startedAt ?? new Date();
@@ -95,11 +101,22 @@ export const predictionPoll: StepHandler = {
 
     if (status === CHAP_SUCCESS_STATUS) {
       const description = await getJobDescription(jobId).catch(() => null);
+      let datasetId: number | undefined;
+      if (readResult) {
+        try {
+          datasetId = await getJobDatabaseResult(jobId);
+        } catch (err) {
+          throw new StepPermanentError(
+            `CHAP job ${jobId} succeeded, but CAPS could not read what it created: ${String(err)}`
+          );
+        }
+      }
       const result = {
         jobId,
         status,
         result: description?.result ?? null,
         predictionSetupId,
+        ...(datasetId !== undefined ? { datasetId } : {}),
       };
       const task = await ctx.tasks.startTask("wait-for-prediction-job", {
         jobId,

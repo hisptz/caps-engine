@@ -156,7 +156,9 @@ describe("buildClimatePredictionPlan", () => {
       backtestId: 3,
       period: { periodOffset: 1, numberOfPeriodsToGenerate: 3 },
     });
+    expect(plan.joins).toEqual([plan.join]);
     expect(plan.join).toEqual({
+      key: "data",
       kind: "merge",
       name: "Wait for climate data and pulled data, then predict",
       sources: ["climate", "disease"],
