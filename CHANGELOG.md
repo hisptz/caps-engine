@@ -1,3 +1,9 @@
+# [3.8.0](https://github.com/hisptz/caps-engine/compare/v3.7.0...v3.8.0) (2026-12-26)
+
+### Features
+
+- implement STAC collection handling and update climate services with new geoservice integration ([402fd2d](https://github.com/hisptz/caps-engine/commit/402fd2d0d66197ef051f1f10f676be14e32629fe))
+
 # [3.7.0](https://github.com/hisptz/caps-engine/compare/v3.6.0...v3.7.0) (2026-12-21)
 
 ### Features
