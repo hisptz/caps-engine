@@ -2,10 +2,8 @@ import type { StepHandler } from "@/services/worker/types/service.ts";
 import { climateOpenEoConfigSchema } from "../climateOpenEo/schemas/config.ts";
 import { getOrgUnitsGeoJSON } from "@/services/worker/utils/orgUnitsGeoJSON.ts";
 import { createOpenEoJob, startOpenEoJob } from "@/shared/clients/openeo.ts";
-import {
-  getGeoserviceDatasetCollection,
-  getGeoserviceDatasetPeriodType,
-} from "@/shared/clients/geoservicePipelines.ts";
+import { getGeoserviceDatasetPeriodType } from "@/shared/clients/geoservicePipelines.ts";
+import { getStacCollection } from "@/shared/clients/geoserviceStac.ts";
 import {
   temporalAggregationFor,
   timeReducerFromCollection,
@@ -38,7 +36,11 @@ async function resolveTemporalAggregation(
   }
   let timeReducer: TimeReducer | null = null;
   try {
-    timeReducer = timeReducerFromCollection(await getGeoserviceDatasetCollection(config.datasetId));
+    const collection = await getStacCollection(config.datasetId);
+    if (collection === null) {
+      throw new Error("The dataset is not in geoservice's STAC catalog");
+    }
+    timeReducer = timeReducerFromCollection(collection);
   } catch (err) {
     await ctx.log("WARN", "Could not read the dataset's cell methods; rolling up by mean", {
       datasetId: config.datasetId,
