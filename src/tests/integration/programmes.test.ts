@@ -6,7 +6,7 @@ import { STARTER_HTML } from "@/shared/bulletin/starterTemplates.ts";
 import { createTestPrisma } from "../utils/helpers.ts";
 
 // The API services read the shared client; point them at the test database
-const db = vi.hoisted(() => ({ client: undefined as unknown }));
+const db = vi.hoisted(() => ({ client: undefined }));
 vi.mock("@/services/api/utils/db.ts", () => ({
   get apiDb() {
     return db.client;
@@ -427,6 +427,27 @@ describe("bulletin templates", () => {
       422
     );
     expect(JSON.stringify(err.details)).toContain("Reporting rate");
+  });
+
+  it("lets a programme use a trend chart only of data it has mapped", async () => {
+    const { template } = await setUpChapProgramme();
+    const withTrend = (data: string) =>
+      templates.updateTemplate(template.id, {
+        revision: template.revision,
+        actor: admin,
+        html: STARTER_HTML.PREDICTION.replace(
+          "</article>",
+          `<bulletin-block type="trend-chart" data="${data}"></bulletin-block>\n</article>`
+        ),
+      });
+    const err = await expectApiError(
+      withTrend("Cases, Reporting rate"),
+      ApiErrorCode.TEMPLATE_INCOMPATIBLE,
+      422
+    );
+    expect(JSON.stringify(err.details)).toContain("not mapped: Reporting rate");
+    const saved = await withTrend("Cases, Alert threshold");
+    expect(saved.requires.data).toEqual(["Cases", "Alert threshold"]);
   });
 
   it("will not deactivate a template an active programme links", async () => {
