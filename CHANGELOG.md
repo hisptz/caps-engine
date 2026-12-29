@@ -1,3 +1,13 @@
+# [3.9.0](https://github.com/hisptz/caps-engine/compare/v3.8.1...v3.9.0) (2026-12-29)
+
+### Bug Fixes
+
+- fix trend-chart block support with validation in template checks ([1aa20e3](https://github.com/hisptz/caps-engine/commit/1aa20e3a11f497c553bf98dd95b1d3a8042d3d51))
+
+### Features
+
+- add prediction alerts retrieval and bulletin handling ([702db15](https://github.com/hisptz/caps-engine/commit/702db158467e2b9a1a0d8b1bc9a027587510f37b))
+
 ## [3.8.1](https://github.com/hisptz/caps-engine/compare/v3.8.0...v3.8.1) (2026-12-26)
 
 ### Bug Fixes
