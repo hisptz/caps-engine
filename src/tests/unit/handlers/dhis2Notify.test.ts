@@ -38,14 +38,18 @@ describe("dhis2-notify handler", () => {
     const output = await dhis2Notify.execute(ctx);
 
     expect(output).toBe(input);
-    expect(mockPost).toHaveBeenCalledWith("/messageConversations", {
-      subject: "Malaria weekly: prediction SUCCESS",
-      text: expect.stringMatching(
-        new RegExp(`^Job job-1 finished at step ${ctx.step.name}\\. https?://.+#/executions/.+$`)
-      ),
-      users: [{ id: USER }],
-      userGroups: [{ id: GROUP }],
-    });
+    expect(mockPost).toHaveBeenCalledWith(
+      "/messageConversations",
+      {
+        subject: "Malaria weekly: prediction SUCCESS",
+        text: expect.stringMatching(
+          new RegExp(`^Job job-1 finished at step ${ctx.step.name}\\. https?://.+#/executions/.+$`)
+        ),
+        users: [{ id: USER }],
+        userGroups: [{ id: GROUP }],
+      },
+      expect.anything()
+    );
   });
 
   it("links the run on DHIS2's public URL from system/info", async () => {
@@ -66,7 +70,8 @@ describe("dhis2-notify handler", () => {
       "/messageConversations",
       expect.objectContaining({
         text: `https://dhis2.example.org/caps/api/apps/caps-app/index.html#/executions/${ctx.stepExecution.executionId}`,
-      })
+      }),
+      expect.anything()
     );
   });
 

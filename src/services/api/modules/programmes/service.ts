@@ -434,10 +434,16 @@ export class ProgrammeService {
     return toDto(row);
   }
 
-  /** Bulletins are not stored yet, so every programme can be deleted; its template links go with it. */
+  /** Only a programme without bulletins; its template links go with it. */
   async deleteProgramme(id: string, body: { actor: CreateProgrammeBody["actor"] }) {
     assertAdmin(body.actor, "deleteProgramme");
     await findProgramme(apiDb, id);
+    if (await apiDb.bulletin.count({ where: { programmeId: id } })) {
+      throw conflict(
+        "The programme has bulletins; deactivate it instead",
+        ApiErrorCode.PROGRAMME_IN_USE
+      );
+    }
     await apiDb.programme.delete({ where: { id } });
     return { id, deleted: true };
   }

@@ -84,6 +84,7 @@ services:
       GEOSERVICE_DHIS2_CONNECTIONS: ${GEOSERVICE_DHIS2_CONNECTIONS:-}
       # Plugins under src/plugins to switch on (keys, comma-separated, or *); same on every service
       CAPS_PLUGINS: ${CAPS_PLUGINS:-}
+      PDF_RENDERER_URL: ${PDF_RENDERER_URL:-http://pdf:3000}
       OUTPUTS_DIR: /tmp/caps-outputs
     depends_on:
       postgres:
@@ -117,6 +118,7 @@ services:
       GEOSERVICE_API_TOKEN: ${GEOSERVICE_API_TOKEN:-}
       GEOSERVICE_DHIS2_CONNECTIONS: ${GEOSERVICE_DHIS2_CONNECTIONS:-}
       CAPS_PLUGINS: ${CAPS_PLUGINS:-}
+      PDF_RENDERER_URL: ${PDF_RENDERER_URL:-http://pdf:3000}
       OUTPUTS_DIR: /tmp/caps-outputs
     depends_on:
       postgres:
@@ -181,6 +183,7 @@ services:
       GEOSERVICE_API_TOKEN: ${GEOSERVICE_API_TOKEN:-}
       GEOSERVICE_DHIS2_CONNECTIONS: ${GEOSERVICE_DHIS2_CONNECTIONS:-}
       CAPS_PLUGINS: ${CAPS_PLUGINS:-}
+      PDF_RENDERER_URL: ${PDF_RENDERER_URL:-http://pdf:3000}
       CAPS_API_TOKEN: ${CAPS_API_TOKEN:-}
     ports:
       - "${API_BIND:-0.0.0.0}:${API_PORT:-4000}:4000"
@@ -189,6 +192,18 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    restart: unless-stopped
+    networks:
+      - caps
+      - chap
+
+  # Turns bulletins into PDFs. The HTML comes from users, so it may run no scripts and reach no network.
+  pdf:
+    image: gotenberg/gotenberg:9-chromium
+    environment:
+      CHROMIUM_DISABLE_JAVASCRIPT: "true"
+      OUTBOUND_DENY: all
+      API_DISABLE: webhook,download-from
     restart: unless-stopped
     networks:
       - caps

@@ -193,6 +193,7 @@ Names below come from `.env.example`, `docker-compose.yml`, and `src/shared/sche
 | `PORT`                                                 | API listen port inside the process               | `4000` (`env.ts`)                                                   |
 | `API_PORT`                                             | Host port mapped to the API container            | `4000`                                                              |
 | `CAPS_API_TOKEN`                                       | Token every API call carries (Bearer / ApiToken) | Unset = API open to its network (warned); min. 32 chars             |
+| `PDF_RENDERER_URL`                                     | Gotenberg service that makes bulletin PDFs       | Compose runs one (`pdf`) and uses it when unset                     |
 | `GEOSERVICE_API_TOKEN`                                 | Token CAPS sends to Open Geo Service             | Its `caps` token (operator tier); unset = none sent                 |
 | `API_BIND`                                             | Compose host address for the API port            | `0.0.0.0`; use `127.0.0.1` when DHIS2 is on the same host           |
 | `DHIS2_BASE_URL` / `DHIS2_USERNAME` / `DHIS2_PASSWORD` | DHIS2 connection                                 | `.env.example` uses demo `admin` / `district`                       |

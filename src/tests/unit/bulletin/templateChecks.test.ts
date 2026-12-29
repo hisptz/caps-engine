@@ -44,6 +44,32 @@ describe("checkTemplateHtml", () => {
     });
   });
 
+  it("a trend chart needs the data names it draws, not a visualization", () => {
+    const { requires, errors } = checkTemplateHtml(
+      wrap(
+        `<bulletin-block type="trend-chart" data="Cases, Alert threshold" display="bar" pe="LAST_6_MONTHS"></bulletin-block>`
+      )
+    );
+    expect(errors).toEqual([]);
+    expect(requires).toEqual({
+      prediction: false,
+      data: ["Cases", "Alert threshold"],
+      visualizations: [],
+      maps: [],
+    });
+  });
+
+  it("reports trend chart settings it cannot draw", () => {
+    const { errors } = checkTemplateHtml(
+      wrap(`<bulletin-block type="trend-chart" display="pie" pe="LAST_WEEK"></bulletin-block>`)
+    );
+    expect(messages(errors)).toEqual([
+      "trend-chart block needs a data attribute",
+      "trend-chart block: display must be bar or line",
+      "trend-chart block: pe must be LAST_12_MONTHS or LAST_6_MONTHS",
+    ]);
+  });
+
   it("reports missing required blocks", () => {
     const { errors } = checkTemplateHtml(
       `<article><bulletin-block type="header"></bulletin-block></article>`

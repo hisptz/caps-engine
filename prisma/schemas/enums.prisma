@@ -158,3 +158,25 @@ enum BulletinTemplateStatus {
   ACTIVE
   INACTIVE
 }
+
+enum BulletinStatus {
+  DRAFT
+  IN_REVIEW
+  CERTIFIED
+  SENDING
+  DISSEMINATED
+  SUPERSEDED
+}
+
+enum BulletinPdfStatus {
+  PENDING
+  READY
+  FAILED
+}
+
+enum BulletinDeliveryStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  FAILED
+}

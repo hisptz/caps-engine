@@ -8,7 +8,7 @@ import { ApiErrorCode } from "@/shared/api/errorCodes.ts";
 import { clearExecutionData, createTestPrisma, seedPipeline, seedStep } from "../utils/helpers.ts";
 
 // The workflow service reads the API's shared client; point it at the test database
-const db = vi.hoisted(() => ({ client: undefined as unknown }));
+const db = vi.hoisted((): { client: unknown } => ({ client: undefined }));
 vi.mock("@/services/api/utils/db.ts", () => ({
   get apiDb() {
     return db.client;

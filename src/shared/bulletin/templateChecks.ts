@@ -46,6 +46,7 @@ export const BLOCK_TYPES = [
   "executive-summary",
   "free-text",
   "chart",
+  "trend-chart",
   "table",
   "map",
   "figure",
@@ -75,6 +76,9 @@ const SUMMARY_CARDS: Record<string, { prediction?: true; data?: string }> = {
   "cases-last": { data: "Cases" },
   change: { data: "Cases" },
 };
+
+/** Windows a trend chart covers, up to the bulletin period */
+const TREND_PERIODS = ["LAST_12_MONTHS", "LAST_6_MONTHS"];
 
 /** Width of the A4 content area, in CSS pixels */
 export const A4_CONTENT_WIDTH_PX = 718;
@@ -270,6 +274,26 @@ function readBlock(node: Element, errors: CheckItem[], requires: Sets): Template
     case "figure": {
       const data = need("data");
       if (data) requires.data.add(data);
+      break;
+    }
+    // Draws the programme's own mapped data, unlike "chart", which shows a saved visualization
+    case "trend-chart": {
+      splitList(need("data")).forEach((name) => requires.data.add(name));
+      const { display, pe } = attributes;
+      if (display && display !== "bar" && display !== "line") {
+        errors.push({
+          line,
+          severity: "error",
+          message: "trend-chart block: display must be bar or line",
+        });
+      }
+      if (pe && !TREND_PERIODS.includes(pe)) {
+        errors.push({
+          line,
+          severity: "error",
+          message: `trend-chart block: pe must be ${TREND_PERIODS.join(" or ")}`,
+        });
+      }
       break;
     }
     case "chart":

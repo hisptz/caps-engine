@@ -28,6 +28,7 @@ const envObject = z.object({
     (value) => (value === "" ? undefined : value),
     z.string().optional()
   ),
+  PDF_RENDERER_URL: z.string().default(""),
 });
 
 export const envSchema = z.preprocess(withLegacyNames, envObject);

@@ -17,7 +17,7 @@ import {
 } from "../utils/helpers.ts";
 
 // The API services read the shared client; point them at the test database
-const db = vi.hoisted(() => ({ client: undefined as unknown }));
+const db = vi.hoisted((): { client: unknown } => ({ client: undefined }));
 vi.mock("@/services/api/utils/db.ts", () => ({
   get apiDb() {
     return db.client;

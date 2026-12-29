@@ -203,3 +203,23 @@ export async function createBacktests(
     throw err;
   }
 }
+
+export type ChapAlert = {
+  id: number;
+  orgUnit: string;
+  timePeriod: string;
+  level: string;
+  approved: "pending" | "approved" | "declined";
+};
+
+/**
+ * GET /v1/crud/alerts?predictionId=
+ * The alerts a prediction raised, with the decision on each. CHAP raises them before it reports
+ * the prediction job as done, so none means the forecast crossed no threshold.
+ */
+export async function getPredictionAlerts(predictionId: string): Promise<ChapAlert[]> {
+  const response = await chapClient.get<ChapAlert[]>("v1/crud/alerts", {
+    params: { predictionId },
+  });
+  return response.data;
+}
