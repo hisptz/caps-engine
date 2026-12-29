@@ -24,6 +24,7 @@ import { DlxMonitor } from "@/services/worker/services/monitor/monitor.ts";
 import { STEP_QUEUES } from "@/shared/handlers/registry.ts";
 import { loadHandlers } from "@/services/worker/utils/loadHandlers.ts";
 import { OutboxPublisher } from "@/services/worker/services/outbox/publisher.ts";
+import { BulletinDispatcher } from "@/services/worker/services/bulletins/dispatcher.ts";
 import { ConnectorEvaluator } from "@/services/worker/services/runners/connector.ts";
 import { MergeEvaluator } from "@/services/worker/services/runners/merge.ts";
 import { QUEUES } from "@/services/worker/constants/monitor.ts";
@@ -87,6 +88,7 @@ async function startWorker() {
   const connectorEvaluator = new ConnectorEvaluator({ prisma });
   const mergeEvaluator = new MergeEvaluator({ prisma });
   const outboxPublisher = new OutboxPublisher(prisma, connection);
+  const bulletinDispatcher = new BulletinDispatcher(prisma);
 
   const workerChannel = connection.createChannel({
     name: "worker",
@@ -195,7 +197,7 @@ async function startWorker() {
           if (!msg) return;
           let job: StepJobMessage | undefined;
           try {
-            job = parseMessage(queueName, stepJobMessageSchema, msg.content) as StepJobMessage;
+            job = parseMessage(queueName, stepJobMessageSchema, msg.content);
             logger.info(
               `[worker] [${queueName}] Message received executionId=${job.executionId} stepExecutionId=${job.stepExecutionId}`
             );
@@ -226,12 +228,14 @@ async function startWorker() {
 
   await workerChannel.waitForConnect();
   outboxPublisher.start();
+  bulletinDispatcher.start();
 
   // eslint-disable-next-line @typescript-eslint/no-misused-promises
   process.on("SIGTERM", async () => {
     logger.info("[worker] SIGTERM received — beginning graceful shutdown");
     clearInterval(healthBeat);
     await outboxPublisher.stop();
+    await bulletinDispatcher.stop();
     await workerChannel.close();
     await connection.close();
     await prisma.$disconnect();

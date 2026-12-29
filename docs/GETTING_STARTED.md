@@ -39,7 +39,7 @@ bun run db:generate
 make up
 ```
 
-`make up` runs `docker compose up -d --build` (postgres, rabbitmq, one-shot `migrate`, `api`, `worker-1`, `worker-2`, `scheduler`).
+`make up` runs `docker compose up -d --build` (postgres, rabbitmq, one-shot `migrate`, `api`, `worker-1`, `worker-2`, `scheduler`, and `pdf` for bulletins).
 
 | Service             | URL                                                        |
 | ------------------- | ---------------------------------------------------------- |
@@ -86,20 +86,21 @@ CI (`.github/workflows/ci.yml`) on `main` and PRs to `main`: `bun run lint`, `fo
 
 ### Validated in code (`src/shared/schemas/env.ts`)
 
-| Variable                            | Role                                                                                                              |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                      | Postgres URL for the app (Prisma). Default in schema: `postgres://localhost/caps`.                                |
-| `PORT`                              | API listen port. Default `4000`. Compose sets `PORT=4000` in the api container and maps `${API_PORT:-4000}:4000`. |
-| `DHIS2_BASE_URL`                    | DHIS2 instance the workers/API talk to.                                                                           |
-| `DHIS2_USERNAME` / `DHIS2_PASSWORD` | DHIS2 basic auth (`.env.example` uses demo `admin` / `district`).                                                 |
-| `RABBITMQ_URL`                      | AMQP URL. Schema default `amqp://localhost`.                                                                      |
-| `CHAP_BASE_URL`                     | CHAP HTTP API. **Required** by the Zod schema (no default).                                                       |
-| `CHAP_API_TOKEN`                    | Optional; used when CHAP reports `auth_required`.                                                                 |
-| `OUTPUTS_DIR`                       | Worker output directory. Default `./outputs`. Compose sets `/tmp/caps-outputs` on workers.                        |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`       | OTLP endpoint; empty string disables / default.                                                                   |
-| `GEOSERVICE_API_BASE_URL`           | Open Geo Service HTTP API. Default `http://localhost:8001`. The old name `CLIMATE_API_BASE_URL` is still read.    |
-| `CAPS_API_TOKEN`                    | Token (≥ 32 chars) required on every API request; see "Securing the API" below. Unset: API is open.               |
-| `GEOSERVICE_API_TOKEN`              | Bearer token CAPS sends to Open Geo Service: the secret of its `caps` token (operator tier). Unset: none sent.    |
+| Variable                            | Role                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                      | Postgres URL for the app (Prisma). Default in schema: `postgres://localhost/caps`.                                                                                                                                                                                                                                                                    |
+| `PORT`                              | API listen port. Default `4000`. Compose sets `PORT=4000` in the api container and maps `${API_PORT:-4000}:4000`.                                                                                                                                                                                                                                     |
+| `DHIS2_BASE_URL`                    | DHIS2 instance the workers/API talk to.                                                                                                                                                                                                                                                                                                               |
+| `DHIS2_USERNAME` / `DHIS2_PASSWORD` | DHIS2 basic auth (`.env.example` uses demo `admin` / `district`).                                                                                                                                                                                                                                                                                     |
+| `RABBITMQ_URL`                      | AMQP URL. Schema default `amqp://localhost`.                                                                                                                                                                                                                                                                                                          |
+| `CHAP_BASE_URL`                     | CHAP HTTP API. **Required** by the Zod schema (no default).                                                                                                                                                                                                                                                                                           |
+| `CHAP_API_TOKEN`                    | Optional; used when CHAP reports `auth_required`.                                                                                                                                                                                                                                                                                                     |
+| `OUTPUTS_DIR`                       | Worker output directory. Default `./outputs`. Compose sets `/tmp/caps-outputs` on workers.                                                                                                                                                                                                                                                            |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`       | OTLP endpoint; empty string disables / default.                                                                                                                                                                                                                                                                                                       |
+| `GEOSERVICE_API_BASE_URL`           | Open Geo Service HTTP API. Default `http://localhost:8001`. The old name `CLIMATE_API_BASE_URL` is still read.                                                                                                                                                                                                                                        |
+| `CAPS_API_TOKEN`                    | Token (≥ 32 chars) required on every API request; see "Securing the API" below. Unset: API is open.                                                                                                                                                                                                                                                   |
+| `GEOSERVICE_API_TOKEN`              | Bearer token CAPS sends to Open Geo Service: the secret of its `caps` token (operator tier). Unset: none sent.                                                                                                                                                                                                                                        |
+| `PDF_RENDERER_URL`                  | [Gotenberg](https://gotenberg.dev) service that makes bulletin PDFs. Compose runs one (`pdf`) and uses it when unset. For services run on the host: `docker run --rm -p 127.0.0.1:3001:3000 -e CHROMIUM_DISABLE_JAVASCRIPT=true -e OUTBOUND_DENY=all gotenberg/gotenberg:9-chromium` and `http://localhost:3001`. Without it bulletins can't be sent. |
 
 `.env.example` lists these plus Compose/Makefile names (`POSTGRES_*`, `RABBITMQ_USER`/`PASSWORD`, `API_PORT`, `DATABASE_URL_TEST`, `NODE_ENV`).
 

@@ -1,8 +1,8 @@
 // ============================================================
 // BULLETIN CLUSTER
 // What the bulletin app stores in CAPS: programmes (one bulletin
-// stream each, with who may do what) and the shared templates they
-// link. IDs are 11-character DHIS2-style UIDs, which the app may
+// stream each, with who may do what), the shared templates they
+// link, and the bulletins made from them. IDs are 11-character DHIS2-style UIDs, which the app may
 // choose itself so a repeated create is safe. Every record people
 // edit carries a revision; a write based on an older one is refused.
 // The actor columns hold the DHIS2 user the app sends with a write.
@@ -16,7 +16,7 @@ model Programme {
   // 1–6 while status is SETUP: where "Save and finish later" resumes
   setupStep Int?
 
-  source ProgrammeSource
+  source     ProgrammeSource
   // ROUTINE only; CHAP programmes use their prediction setup's period type
   periodType ProgrammePeriodType?
   icon       String?
@@ -46,6 +46,7 @@ model Programme {
   updatedByUsername String
 
   templates ProgrammeTemplate[]
+  bulletins Bulletin[]
 
   @@map("programmes")
 }
@@ -125,9 +126,137 @@ model BulletinTemplateVersion {
   savedById       String
   savedByUsername String
 
-  template BulletinTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  template  BulletinTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  bulletins Bulletin[]
 
   @@id([templateId, version])
   @@map("bulletin_template_versions")
 }
 
+// One version of a bulletin. A correction is a new record pointing at the one it replaces.
+model Bulletin {
+  id     String         @id
+  title  String
+  status BulletinStatus @default(DRAFT)
+
+  programmeId     String
+  // The template version it was built from; later template changes don't touch it
+  templateId      String
+  templateVersion Int
+  orgUnitId       String
+  orgUnitName     String
+  orgUnitLevel    Int
+  period          String
+
+  version    Int     @default(1)
+  replacesId String? @unique
+  // { reason, startFrom } on a correction
+  correction Json?
+  // { by, at, note } after a return, until it is submitted again
+  sentBack   Json?
+
+  // { type, predictionSetupId, chapRunId, alertDecisions, … }; chapRunId again for filtering
+  source    Json
+  chapRunId String?
+
+  // The app's sections, values and edit log; CAPS doesn't read it
+  content         Json
+  // { lists, added, removed }, as chosen on the draft
+  recipients      Json
+  channels        String[]
+  // Set by certify: the people it goes to, [{ key, name, type, email, phone, channels }]
+  finalRecipients Json?
+
+  certifiedAt         DateTime?
+  certifiedById       String?
+  certifiedByUsername String?
+  sendingStartsAt     DateTime?
+  disseminatedAt      DateTime?
+
+  revision Int @default(1)
+
+  createdAt         DateTime @default(now())
+  createdById       String
+  createdByUsername String
+  updatedAt         DateTime @updatedAt
+  updatedById       String
+  updatedByUsername String
+
+  programme  Programme               @relation(fields: [programmeId], references: [id], onDelete: Restrict)
+  template   BulletinTemplateVersion @relation(fields: [templateId, templateVersion], references: [templateId, version], onDelete: Restrict)
+  replaces   Bulletin?               @relation("Correction", fields: [replacesId], references: [id], onDelete: Restrict)
+  replacedBy Bulletin?               @relation("Correction")
+  file       BulletinFile?
+  deliveries BulletinDelivery[]
+  events     BulletinEvent[]
+
+  // One bulletin being worked on per programme, template, org unit and period. SENDING is left
+  // out: a correction may start while the version it corrects is still going out.
+  @@unique([programmeId, templateId, orgUnitId, period], map: "bulletins_one_open", where: raw("(status = ANY (ARRAY['DRAFT'::\"BulletinStatus\", 'IN_REVIEW'::\"BulletinStatus\", 'CERTIFIED'::\"BulletinStatus\"]))"))
+  @@index([status, updatedAt])
+  @@index([chapRunId])
+  @@map("bulletins")
+}
+
+// The certified document; dropped when the bulletin is withdrawn
+model BulletinFile {
+  bulletinId String @id
+  html       String
+  htmlSize   Int
+  sha256     String
+
+  pdfStatus   BulletinPdfStatus @default(PENDING)
+  pdfAttempts Int               @default(0)
+  // When the worker may (re)try making it
+  pdfDueAt    DateTime          @default(now())
+  pdf         Bytes?
+  pdfSize     Int?
+  pdfPages    Int?
+
+  bulletin Bulletin @relation(fields: [bulletinId], references: [id], onDelete: Cascade)
+
+  @@map("bulletin_files")
+}
+
+// One message: a person on a channel. SENT means handed over, result not known yet.
+model BulletinDelivery {
+  id         String @id @default(uuid()) @db.Uuid
+  bulletinId String
+
+  recipientKey  String
+  recipientName String
+  recipientType String
+  channel       String
+  // Email address, phone number or DHIS2 user ID; null when the person has none for the channel
+  address       String?
+
+  status    BulletinDeliveryStatus @default(QUEUED)
+  attempts  Int                    @default(0)
+  // When the worker may (re)try sending it
+  dueAt     DateTime               @default(now())
+  lastError String?
+  updatedAt DateTime               @updatedAt
+
+  bulletin Bulletin @relation(fields: [bulletinId], references: [id], onDelete: Cascade)
+
+  @@unique([bulletinId, recipientKey, channel])
+  @@index([status, dueAt])
+  @@index([recipientKey])
+  @@map("bulletin_deliveries")
+}
+
+// Audit log: only ever added to. No caller means CAPS itself.
+model BulletinEvent {
+  id             Int      @id @default(autoincrement())
+  bulletinId     String
+  at             DateTime @default(now())
+  type           String
+  callerId       String?
+  callerUsername String?
+  outcome        String
+
+  bulletin Bulletin @relation(fields: [bulletinId], references: [id], onDelete: Cascade)
+
+  @@index([bulletinId])
+  @@map("bulletin_events")
+}

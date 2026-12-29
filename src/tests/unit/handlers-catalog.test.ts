@@ -19,11 +19,12 @@ import { dhis2AnalyticsRunConfigSchema } from "@/services/worker/services/handle
 describe("handler catalog", () => {
   it("lists all registered handlers with display metadata", () => {
     const handlers = listHandlerDescriptors();
-    expect(handlers).toHaveLength(22);
+    expect(handlers).toHaveLength(23);
     const keys = handlers.map((h) => h.key).sort();
     expect(keys).toEqual(
       [
         "alert-generation",
+        "alert-review-wait",
         "chap-dataset-create",
         "chap-evaluation-create",
         "chap-evaluation-poll",

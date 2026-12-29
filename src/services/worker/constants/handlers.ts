@@ -8,6 +8,7 @@ export enum Handlers {
   CLIMATE_OPENEO_DOWNLOAD = "climate-openeo-download",
   PREDICTION_TRIGGER = "prediction-trigger",
   PREDICTION_POLL = "prediction-poll",
+  ALERT_REVIEW_WAIT = "alert-review-wait",
   PREDICTION_DATA_DOWNLOAD = "prediction-data-download",
   DHIS2_INSTANCE_PULL = "dhis2-instance-pull",
   DHIS2_INSTANCE_PUSH = "dhis2-instance-push",

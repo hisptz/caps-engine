@@ -7,7 +7,6 @@ import {
   TaskExecutionStatus,
 } from "@db/client.ts";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { Pool } from "pg";
 import { vi } from "vitest";
 import * as amqplib from "amqplib";
 import type { Channel, ChannelModel } from "amqplib";
@@ -21,8 +20,7 @@ import type { StepContext, TaskHandle, TaskReporter } from "@/services/worker/ty
 
 export function createTestPrisma(): PrismaClient {
   const connectionString = process.env["DATABASE_URL_TEST"] ?? process.env["DATABASE_URL"] ?? "";
-  const pool = new Pool({ connectionString, max: 3 });
-  const adapter = new PrismaPg(pool);
+  const adapter = new PrismaPg({ connectionString, max: 3 });
   return new PrismaClient({ adapter, log: ["error"] });
 }
 

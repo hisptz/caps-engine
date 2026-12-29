@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { actorSchema, programmeRolesSchema } from "@/shared/bulletin/access.ts";
+import { CHANNELS } from "@/shared/bulletin/bulletins.ts";
 import { RISK_STATUSES, STATUS_ROLES } from "@/shared/bulletin/programmeChecks.ts";
 import { UID_PATTERN } from "@/shared/utils/uid.ts";
 
@@ -8,8 +9,6 @@ const uidSchema = z.string().regex(UID_PATTERN, {
 });
 
 export const programmeIdParams = z.object({ id: uidSchema });
-
-export const CHANNELS = ["email", "whatsapp", "sms", "dhis2"] as const;
 
 const predictionSetupSchema = z
   .object({ id: z.string().min(1).max(100), name: z.string().min(1).max(255) })

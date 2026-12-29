@@ -25,6 +25,7 @@ import { sourceRoutesModule } from "@/services/api/modules/sourceRoutes/index.ts
 import { instancesModule } from "@/services/api/modules/instances/index.ts";
 import { programmesModule } from "@/services/api/modules/programmes/index.ts";
 import { bulletinTemplatesModule } from "@/services/api/modules/bulletinTemplates/index.ts";
+import { bulletinsModule } from "@/services/api/modules/bulletins/index.ts";
 
 initializeApiDb();
 serviceLogger.info(ServiceType.API, `Initializing API server`);
@@ -52,7 +53,7 @@ const app = new Elysia()
     })
   )
   .use(requestLogger())
-  .use(rateLimiter())
+  .use(rateLimiter({ maxRequests: 600 }))
   .onError(errorHandler)
   .use(pipelinesModule)
   .use(schedulesModule)
@@ -69,7 +70,8 @@ const app = new Elysia()
   .use(sourceRoutesModule)
   .use(instancesModule)
   .use(programmesModule)
-  .use(bulletinTemplatesModule);
+  .use(bulletinTemplatesModule)
+  .use(bulletinsModule);
 
 await printBanner("CAPS API");
 const port = Number(env.PORT) || 4000;

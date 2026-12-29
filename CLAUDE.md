@@ -140,6 +140,16 @@ A template turns a few parameters into a workflow with its pipelines, steps and 
 
 Mappings belong to a connected instance (a `caps-src-` route on staging), not to steps. `ConnectedInstance` (keyed by route code) holds the instance's settings (`orgUnitMatch`: ID or CODE); each `InstanceMapping` pairs a remote item with a staging data element and is either PULL (instance → staging) or PUSH (staging → instance; data elements only). Within an instance each staging data element and each remote item is paired once; across instances only one can pull into a staging data element (unique `pullTarget`, set for PULL rows), while several can receive it. Endpoints (`src/services/api/modules/instances/`): `GET /instances`, `GET|PUT|DELETE /instances/:code` (PUT replaces the settings and whole mapping list; 409 `instance_mapping_conflict` when another instance pulls into a staging data element, `instance_mapping_in_use` when a step still moves a removed mapping), `GET /mappings`. Pull and push steps store `mapped` (staging data element ids) instead of `items`; older steps keep `items` and still run. Before a pull or push step runs, `resolveInstanceMappings()` (`src/services/worker/utils/`) fills in `items` from the mappings in the step's direction and replaces `orgUnitMatch` with the instance's setting when it has one, so the handlers only ever see `items`. A push step with `source: "previous"` sends the previous step's data value file (e.g. a pull's, in staging IDs) instead of reading staging, so values move from one instance to another (pull → push) without being stored on staging; staging's data elements and org units then only serve to map them, and the step's `orgUnit`/`period` are optional (an empty org unit selection sends every org unit in the file). Pure checks live in `src/shared/mappings/instanceMappings.ts`. The climate-prediction template's disease pull takes `disease.mapped` (checked against the instance's PULL mappings in the preview) and writes a mapped step; workflows saved earlier with `disease.items` keep working.
 
+### Bulletins
+
+What the bulletin app stores and what CAPS does with it (`prisma/schemas/bulletin.prisma`). The API modules `programmes`, `bulletinTemplates` and `bulletins` hold the records; every write carries the DHIS2 user as `actor`, checked against the programme's roles (`src/shared/bulletin/access.ts`), and the `revision` it was based on.
+
+A bulletin goes DRAFT → IN_REVIEW → CERTIFIED → SENDING → DISSEMINATED, and becomes SUPERSEDED when a correction (a new record with `replacesId`) is certified. A partial unique index keeps one bulletin being worked on per programme, template, org unit and period. The app gathers the data, fills the template and draws the charts; CAPS stores the result as opaque `content` and, on certify, the final self-contained HTML and resolved recipients.
+
+From there `BulletinDispatcher` (`src/services/worker/services/bulletins/dispatcher.ts`) takes over. It polls the database from every worker instead of using a queue, since all it needs to know is there: it makes the PDF through Gotenberg (`PDF_RENDERER_URL`), starts sending 15 minutes after certifying (time to withdraw it), sends one message per person and channel (three attempts) and closes the bulletin when each has a result. Email goes out through DHIS2's own mail server (`POST /email/notification`, needs `F_SEND_EMAIL`), which can't attach files, so everyone who gets the email also gets a DHIS2 message with the PDF. SMS and WhatsApp have no provider yet and fail with that reason.
+
+The `alert-review-wait` step waits in a pipeline until every alert of a prediction is approved or declined in CHAP, then messages the programme officers. It keeps its run open for days, so when the prediction pipeline skips overlapping runs, give it a pipeline of its own: a connector starts it and maps the poll step's `result` to `steps.<step id>.predictionId` (and `predictionSetupId` likewise).
+
 ### Scheduler
 
 `src/services/scheduler/` loads active cron-only `PipelineSchedule` rows into an in-memory [Croner](https://github.com/hexagon/croner) job map (one job per schedule id), firing with each schedule's `inputContext` attached via Croner's `context` option. Postgres `LISTEN/NOTIFY` on `caps_schedule_events` (`schedule-events.ts`) keeps the map in sync when schedules are created/paused/updated/deleted or a pipeline is deactivated. Missed ticks during downtime are **not** replayed. Triggered executions go through the same durable outbox described above and still respect each pipeline's `concurrencyPolicy`. Cron expressions are 5-part, evaluated in the host server's IANA timezone.
@@ -156,7 +166,7 @@ interface StepHandler {
 
 `StepContext` (`src/services/worker/types/service.ts`) provides the step definition, shared pipeline context (JSON passed between steps), sub-task reporting (`ctx.tasks`), and a `ctx.log()` method that writes to `ExecutionLog`. `src/shared/handlers/catalog.ts` converts each handler's Zod config/context schemas to JSON Schema for the API's handler-catalog endpoint.
 
-Current handlers (see `Handlers` enum): climate dataset freshness (`open-climate-service-sync`), climate acquisition via openEO (`climate-openeo-{create,poll,download}`), CHAP predictions (`prediction-{trigger,poll,data-download}`), and DHIS2 import (`dhis2-data-upload`, `dhis2-analytics-run`, `threshold-generation`, `alert-generation`, `event-data-upload`).
+Current handlers (see `Handlers` enum): climate dataset freshness (`open-climate-service-sync`), climate acquisition via openEO (`climate-openeo-{create,poll,download}`), CHAP predictions (`prediction-{trigger,poll,data-download}`, `alert-review-wait`), and DHIS2 import (`dhis2-data-upload`, `dhis2-analytics-run`, `threshold-generation`, `alert-generation`, `event-data-upload`).
 
 ### Key Files
 
@@ -227,6 +237,7 @@ Key variables (see `.env.example`):
 | `CAPS_API_TOKEN`          | Token every API request must carry (Bearer / DHIS2 ApiToken)      | unset = open API        |
 | `GEOSERVICE_API_BASE_URL` | Open Geo Service URL (old name `CLIMATE_API_BASE_URL` still read) | `http://localhost:8001` |
 | `GEOSERVICE_API_TOKEN`    | Bearer token CAPS sends to Open Geo Service (its `caps` token)    | none                    |
+| `PDF_RENDERER_URL`        | Gotenberg service that makes bulletin PDFs                        | none (Compose: its own) |
 
 Use `docker-compose.yml` (via `make up`) to run PostgreSQL and RabbitMQ locally, or `make up-chap` to connect to CHAP's existing instances.
 

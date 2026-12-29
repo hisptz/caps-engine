@@ -7,7 +7,7 @@ import type { TemplatePredictionSetup } from "@/shared/templates/climatePredicti
 import { clearExecutionData, createTestPrisma } from "../utils/helpers.ts";
 
 // The services read the API's shared client; point it at the test database
-const db = vi.hoisted(() => ({ client: undefined }));
+const db = vi.hoisted((): { client: unknown } => ({ client: undefined }));
 vi.mock("@/services/api/utils/db.ts", () => ({
   get apiDb() {
     return db.client;

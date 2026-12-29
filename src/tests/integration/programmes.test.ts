@@ -6,7 +6,7 @@ import { STARTER_HTML } from "@/shared/bulletin/starterTemplates.ts";
 import { createTestPrisma } from "../utils/helpers.ts";
 
 // The API services read the shared client; point them at the test database
-const db = vi.hoisted(() => ({ client: undefined }));
+const db = vi.hoisted((): { client: unknown } => ({ client: undefined }));
 vi.mock("@/services/api/utils/db.ts", () => ({
   get apiDb() {
     return db.client;
@@ -447,7 +447,7 @@ describe("bulletin templates", () => {
     );
     expect(JSON.stringify(err.details)).toContain("not mapped: Reporting rate");
     const saved = await withTrend("Cases, Alert threshold");
-    expect(saved.requires.data).toEqual(["Cases", "Alert threshold"]);
+    expect(saved.requires).toMatchObject({ data: ["Cases", "Alert threshold"] });
   });
 
   it("will not deactivate a template an active programme links", async () => {

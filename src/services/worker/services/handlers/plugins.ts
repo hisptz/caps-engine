@@ -5,6 +5,7 @@ import climateOpenEoPoll from "./climateOpenEoPoll/plugin.ts";
 import climateOpenEoDownload from "./climateOpenEoDownload/plugin.ts";
 import predictionTrigger from "./predictionTrigger/plugin.ts";
 import predictionPoll from "./predictionPoll/plugin.ts";
+import alertReviewWait from "./alertReviewWait/plugin.ts";
 import chapDatasetCreate from "./chapDatasetCreate/plugin.ts";
 import chapEvaluationCreate from "./chapEvaluationCreate/plugin.ts";
 import chapEvaluationPoll from "./chapEvaluationPoll/plugin.ts";
@@ -32,6 +33,7 @@ export const BUILT_IN_PLUGINS: HandlerPlugin[] = [
   geoserviceTableSave,
   predictionTrigger,
   predictionPoll,
+  alertReviewWait,
   predictionDataDownload,
   dhis2InstancePull,
   dhis2InstancePush,

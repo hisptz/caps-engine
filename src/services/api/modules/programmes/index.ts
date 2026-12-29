@@ -146,6 +146,7 @@ export const programmesModule = new Elysia({ tags: ["Bulletin programmes"] })
           "200": { description: "Deleted" },
           "403": { description: "Not an administrator" },
           "404": { description: "No such programme" },
+          "409": { description: "`programme_in_use`: it has bulletins" },
         },
       },
     }

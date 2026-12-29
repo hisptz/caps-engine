@@ -70,7 +70,7 @@ export const ApiErrorCode = {
 
   SYSTEM_INFO_UNAVAILABLE: "system_info_unavailable",
 
-  // Bulletin app: programmes and bulletin templates
+  // Bulletin app: programmes, bulletin templates and bulletins
   NOT_PERMITTED: "not_permitted",
   REVISION_CONFLICT: "revision_conflict",
   INVALID_TRANSITION: "invalid_transition",
@@ -81,6 +81,17 @@ export const ApiErrorCode = {
   BULLETIN_TEMPLATE_INVALID: "template_invalid",
   TEMPLATE_INCOMPATIBLE: "template_incompatible",
   TEMPLATE_IN_USE: "template_in_use",
+  PROGRAMME_INACTIVE: "programme_inactive",
+  TEMPLATE_INACTIVE: "template_inactive",
+  TEMPLATE_NOT_LINKED: "template_not_linked",
+  BULLETIN_EXISTS: "bulletin_exists",
+  BULLETIN_LOCKED: "bulletin_locked",
+  BULLETIN_SENT: "bulletin_sent",
+  BULLETIN_NOT_CERTIFIED: "bulletin_not_certified",
+  CERTIFIER_IS_GENERATOR: "certifier_is_generator",
+  PDF_NOT_READY: "pdf_not_ready",
+  PDF_RENDERER_UNAVAILABLE: "pdf_renderer_unavailable",
+  FILE_TOO_LARGE: "file_too_large",
 } as const;
 
 export type ApiErrorCodeValue = (typeof ApiErrorCode)[keyof typeof ApiErrorCode];

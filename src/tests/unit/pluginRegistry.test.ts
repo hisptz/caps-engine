@@ -37,6 +37,7 @@ describe("plugin registry", () => {
         "step.climate-openeo-download",
         "step.prediction-trigger",
         "step.prediction-poll",
+        "step.alert-review-wait",
         "step.prediction-data-download",
         "step.dhis2-instance-pull",
         "step.dhis2-instance-push",
@@ -116,7 +117,7 @@ describe("loadHandlers", () => {
       key: `loaded-${p.key}`,
     }));
     const loaded = await loadHandlers(plugins);
-    expect(loaded).toHaveLength(22);
+    expect(loaded).toHaveLength(23);
   });
 
   it("names the plugin whose code does not load", async () => {

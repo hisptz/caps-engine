@@ -4,8 +4,10 @@
 // ============================================================
 
 generator client {
-  provider = "prisma-client"
-  output   = "../generated/prisma"
+  provider        = "prisma-client"
+  output          = "../generated/prisma"
+  // For the unique index on open bulletins
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {

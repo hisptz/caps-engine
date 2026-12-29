@@ -497,6 +497,8 @@ export function selectNewestJobIdAfter(args: {
 // Messaging
 // ============================================================
 
+const MESSAGE_TIMEOUT_MS = 60_000;
+
 /**
  * POST /messageConversations
  * Sends a DHIS2 internal message. DHIS2 forwards it by email to recipients who have
@@ -507,12 +509,54 @@ export async function sendMessageConversation(args: {
   text: string;
   users: string[];
   userGroups: string[];
+  /** IDs from uploadMessageAttachment */
+  attachments?: string[];
 }): Promise<void> {
-  await dhis2RestClient.post("/messageConversations", {
+  const message = {
     subject: args.subject,
     text: args.text,
     users: args.users.map((id) => ({ id })),
     userGroups: args.userGroups.map((id) => ({ id })),
+    ...(args.attachments && { attachments: args.attachments.map((id) => ({ id })) }),
+  };
+  await dhis2RestClient.post("/messageConversations", message, { timeout: MESSAGE_TIMEOUT_MS });
+}
+
+/** Uploads a file to attach to one message: DHIS2 refuses to use an attachment twice. */
+export async function uploadMessageAttachment(file: File): Promise<string> {
+  const form = new FormData();
+  form.append("file", file);
+  const { data } = await dhis2RestClient.post<{ response: { fileResource: { id: string } } }>(
+    "/fileResources",
+    form,
+    // Unsets the client's JSON type, so the form's own boundary is sent
+    {
+      params: { domain: "MESSAGE_ATTACHMENT" },
+      headers: { "Content-Type": undefined },
+      timeout: MESSAGE_TIMEOUT_MS,
+    }
+  );
+  return data.response.fileResource.id;
+}
+
+/**
+ * POST /email/notification
+ * Emails one address through the mail server set up in DHIS2, as text only. Fails when there is
+ * none, or when the CAPS user lacks the "Send email" authority (F_SEND_EMAIL).
+ */
+export async function sendEmail(args: {
+  address: string;
+  subject: string;
+  text: string;
+}): Promise<void> {
+  const form = new URLSearchParams({
+    recipients: args.address,
+    subject: args.subject,
+    message: args.text,
+  });
+  await dhis2RestClient.post("/email/notification", form, {
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    timeout: MESSAGE_TIMEOUT_MS,
   });
 }
 
